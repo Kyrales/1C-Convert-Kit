@@ -33,6 +33,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 # Импортируем Logger из базового конвертера
 from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
+from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
 logger = Logger(silent=False, debug=False)
@@ -223,7 +224,7 @@ def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict
         for key, value in env_vars.items():
             if key in merged_vars and merged_vars[key] != value:
                 if not silent:
-                    logger.info(f"Параметр '{key}' переопределен: '{merged_vars[key]}' -> '{value}'")
+                    logger.info(f"Параметр '{key}' переопределен")
         
         # Объединяем, переопределяя существующие значения
         # Более поздние файлы (вложенные) имеют приоритет
@@ -257,8 +258,16 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     
     # Переопределяем путь назначения если передан
     if output_path:
-        env_vars['V8_DST_PATH'] = os.path.abspath(output_path)
-        logger.info(f"Используется переданный путь назначения: {output_path}")
+        env_vars['V8_DST_PATH'] = output_path
+        logger.info("Используется переданный путь назначения")
+
+    try:
+        env_vars = resolve_env_references(env_vars, os.environ)
+    except EnvReferenceError as error:
+        logger.error(str(error))
+        return 1
+    if output_path:
+        env_vars['V8_DST_PATH'] = os.path.abspath(env_vars['V8_DST_PATH'])
     
     # Получаем тип конвертации из ScriptName
     script_name = env_vars.get('ScriptName')

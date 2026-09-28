@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.gui.conversion_runner import ConversionRunner
 
 
-@pytest.mark.parametrize("branch, expected_terminated", [("release", False), ("", True)])
+@pytest.mark.parametrize("branch, expected_terminated", [("release", False), ("", True), ("%EMPTY%", True)])
 def test_stop_preserves_previous_behavior_without_git_branch(monkeypatch, tmp_path, branch, expected_terminated):
     class Process:
         stdout = io.BytesIO(b"first line\nsecond line\n")
@@ -43,7 +43,8 @@ def test_stop_preserves_previous_behavior_without_git_branch(monkeypatch, tmp_pa
     runner = ConversionRunner(Window())
     runner.is_running = True
     runner.project_start_time = time.time()
-    (tmp_path / "project.env").write_text(f"GIT_BRANCH_SRC={branch}\n", encoding="utf-8")
+    (tmp_path / "project.env").write_text(f"GIT_BRANCH_SRC={branch}\nEMPTY=\n", encoding="utf-8")
+    monkeypatch.setenv("EMPTY", "secret")
     monkeypatch.setattr("src.gui.conversion_runner.PROJECTS_DIR", tmp_path / "projects", raising=False)
     monkeypatch.setattr("src.gui.conversion_runner.subprocess.Popen", lambda *args, **kwargs: process)
 

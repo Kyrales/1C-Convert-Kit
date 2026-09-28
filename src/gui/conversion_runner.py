@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 from .constants import COLORS, SCRIPT_DIR, CONVERT_SCRIPT, PROJECTS_DIR
 from ..core.convert import merge_env_files
+from ..core.env_references import EnvReferenceError, resolve_env_references
 from .utils import format_duration
 
 
@@ -96,7 +97,13 @@ class ConversionRunner:
         base_env_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
         env_files = ([base_env_files[0]] if base_env_files else []) + sorted(project_path.glob('*.env'))
         env_vars = merge_env_files([str(path) for path in env_files], silent=True) or {}
-        preserve_git_branch = bool(env_vars.get('GIT_BRANCH_SRC', '').strip())
+        if project['custom_dst_path']:
+            env_vars['V8_DST_PATH'] = project['custom_dst_path']
+        try:
+            resolved_vars = resolve_env_references(env_vars, os.environ)
+            preserve_git_branch = bool(resolved_vars.get('GIT_BRANCH_SRC', '').strip())
+        except EnvReferenceError:
+            preserve_git_branch = bool(env_vars.get('GIT_BRANCH_SRC', '').strip())
         
         # Добавляем custom путь если указан
         if project['custom_dst_path']:
@@ -115,7 +122,10 @@ class ConversionRunner:
         
         # Выводим команду в режиме отладки
         if debug_mode:
-            cmd_str = ' '.join(cmd)
+            debug_cmd = cmd[:]
+            if '--output' in debug_cmd:
+                debug_cmd[debug_cmd.index('--output') + 1] = '[путь скрыт]'
+            cmd_str = ' '.join(debug_cmd)
             _ = self.window.write_event_value('-LOG-', {  # type: ignore[attr-defined]
                 'text': f"[ОТЛАДКА] Команда: {cmd_str}\n",
                 'color': COLORS['text_dim']
