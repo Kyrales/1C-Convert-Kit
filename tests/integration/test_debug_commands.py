@@ -134,6 +134,7 @@ class TestDebugCommands:
                     output_lines.append(decoded_line)
                     _ = log_file.write(decoded_line)
             
+            process.stdout.close()
             exit_code = process.wait()
             
             # Assert 1: Проверяем успешность конвертации
