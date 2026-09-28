@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .project_scanner import ProjectDict
 
-from .constants import COLORS, SCRIPT_DIR, CONVERT_SCRIPT
+from .constants import COLORS, SCRIPT_DIR, CONVERT_SCRIPT, PROJECTS_DIR
+from ..core.convert import merge_env_files
 from .utils import format_duration
 
 
@@ -92,6 +93,10 @@ class ConversionRunner:
         # Формируем команду
         project_path = PathType(project['env_path']).parent
         cmd = ['python', str(CONVERT_SCRIPT), '--env', str(project_path)]
+        base_env_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
+        env_files = ([base_env_files[0]] if base_env_files else []) + sorted(project_path.glob('*.env'))
+        env_vars = merge_env_files([str(path) for path in env_files], silent=True) or {}
+        preserve_git_branch = bool(env_vars.get('GIT_BRANCH_SRC', '').strip())
         
         # Добавляем custom путь если указан
         if project['custom_dst_path']:
@@ -137,10 +142,9 @@ class ConversionRunner:
             # Читаем вывод построчно с обработкой разных кодировок
             assert process.stdout is not None
             for line in iter(process.stdout.readline, b''):
-                if not self.is_running:
+                if not self.is_running and not preserve_git_branch:
                     process.terminate()
                     break
-                
                 # Пробуем разные кодировки
                 decoded_line = None
                 for encoding in ['utf-8', 'cp1251', 'cp866', 'latin-1']:

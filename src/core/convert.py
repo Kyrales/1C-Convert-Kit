@@ -21,6 +21,8 @@
 import os
 import sys
 import argparse
+import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -30,10 +32,75 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 # Импортируем Logger из базового конвертера
-from converters.base.converter import Logger  # type: ignore
+from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
 
 # Создаем глобальный экземпляр логгера для CLI
 logger = Logger(silent=False, debug=False)
+
+
+@contextmanager
+def source_git_branch(src_path: str, branch: str, dst_path: str):
+    """Временно переключает Git-репозиторий XML/EDT источника на ветку."""
+    if not branch:
+        yield
+        return
+
+    source = Path(src_path)
+    source_type = SourceDetector.detect(src_path)
+    if (source_type not in (SourceType.XML, SourceType.EDT, SourceType.UNKNOWN)
+            or source.is_file() or source.suffix.lower() in ('.cf', '.cfe', '.epf', '.erf', '.dt', '.xml')):
+        yield
+        return
+
+    git_dir = source
+    while not git_dir.is_dir():
+        parent = git_dir.parent
+        if parent == git_dir:
+            raise RuntimeError(f'Не найден существующий каталог для источника: {src_path}')
+        git_dir = parent
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ['git', '-C', str(git_dir), *args], capture_output=True,
+            text=True, encoding='utf-8', errors='replace',
+        )
+        if result.returncode:
+            details = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(f"Ошибка Git ({' '.join(args)}): {details}")
+        return result.stdout.strip()
+
+    repo = git('rev-parse', '--show-toplevel')
+    git_dir = Path(repo)
+    original_branch = git('branch', '--show-current')
+    original_commit = git('rev-parse', 'HEAD') if not original_branch else ''
+    if git('status', '--porcelain', '--untracked-files=all'):
+        raise RuntimeError(f'В репозитории есть незакоммиченные изменения: {repo}')
+    git('show-ref', '--verify', f'refs/heads/{branch}')
+
+    switched = branch != original_branch
+    if switched:
+        try:
+            Path(dst_path).resolve().relative_to(git_dir.resolve())
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError(f'Путь назначения находится в переключаемом Git-репозитории: {dst_path}')
+    if switched:
+        git('switch', '--', branch)
+        logger.info(f'Git: переключено на ветку {branch} ({repo})')
+    else:
+        logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+    try:
+        if SourceDetector.detect(src_path) not in (SourceType.XML, SourceType.EDT):
+            raise RuntimeError(f'В ветке {branch} источник не является XML-каталогом или EDT-проектом: {src_path}')
+        yield
+    finally:
+        if switched:
+            if original_branch:
+                git('switch', '--', original_branch)
+            else:
+                git('switch', '--detach', original_commit)
+            logger.info(f'Git: восстановлена исходная ветка ({repo})')
 
 
 def load_env_file(env_path: str, silent: bool = False) -> Optional[Dict[str, str]]:
@@ -230,9 +297,10 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     
     # Создаем и запускаем конвертер
     try:
-        converter = converter_class(env_vars, silent=False, debug=debug)
-        converter.validate()
-        exit_code = converter.convert()
+        with source_git_branch(src_path, env_vars.get('GIT_BRANCH_SRC', '').strip(), dst_path):
+            converter = converter_class(env_vars, silent=False, debug=debug)
+            converter.validate()
+            exit_code = converter.convert()
         
         if exit_code == 0:
             # Проверяем наличие выходного файла
