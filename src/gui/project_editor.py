@@ -207,7 +207,7 @@ class ProjectEditorDialog:
         """
         desc_lower = description.lower()
         
-        if param_name == 'V8_CONVERT_TOOL':
+        if param_name in ('V8_CONVERT_TOOL', 'GIT_BRANCH_SRC'):
             return 'text'
         
         # Булевы параметры (0 или 1)
