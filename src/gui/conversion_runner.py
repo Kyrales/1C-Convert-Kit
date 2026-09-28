@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 import re
 from typing import TYPE_CHECKING
@@ -29,6 +30,8 @@ class ConversionRunner:
         self.is_running: bool = False
         self.total_start_time: float | None = None
         self.project_start_time: float | None = None
+        self.current_process: subprocess.Popen | None = None
+        self.preserve_git_branch = False
     
     def run_conversions(self, projects: "list[ProjectDict]") -> None:  # type: ignore
         """
@@ -93,7 +96,7 @@ class ConversionRunner:
         
         # Формируем команду
         project_path = PathType(project['env_path']).parent
-        cmd = ['python', str(CONVERT_SCRIPT), '--env', str(project_path)]
+        cmd = [sys.executable, str(CONVERT_SCRIPT), '--env', str(project_path)]
         base_env_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
         env_files = ([base_env_files[0]] if base_env_files else []) + sorted(project_path.glob('*.env'))
         env_vars = merge_env_files([str(path) for path in env_files], silent=True) or {}
@@ -104,6 +107,7 @@ class ConversionRunner:
             preserve_git_branch = bool(resolved_vars.get('GIT_BRANCH_SRC', '').strip())
         except EnvReferenceError:
             preserve_git_branch = bool(env_vars.get('GIT_BRANCH_SRC', '').strip())
+        self.preserve_git_branch = preserve_git_branch
         
         # Добавляем custom путь если указан
         if project['custom_dst_path']:
@@ -148,12 +152,14 @@ class ConversionRunner:
                 cwd=str(SCRIPT_DIR),
                 env=env
             )
+            self.current_process = process
+            if not self.is_running and not preserve_git_branch:
+                process.terminate()
             
             # Читаем вывод построчно с обработкой разных кодировок
             assert process.stdout is not None
             for line in iter(process.stdout.readline, b''):
                 if not self.is_running and not preserve_git_branch:
-                    process.terminate()
                     break
                 # Пробуем разные кодировки
                 decoded_line = None
@@ -211,10 +217,18 @@ class ConversionRunner:
                 'text': f"✗ Исключение при выполнении {project['name']}: {e}\n",
                 'color': COLORS['error']
             })
+        finally:
+            self.current_process = None
+            self.preserve_git_branch = False
     
     def stop(self) -> None:
         """Останавливает выполнение конвертации"""
         self.is_running = False
+        if self.current_process is not None and not self.preserve_git_branch:
+            try:
+                self.current_process.terminate()
+            except OSError:
+                pass
     
     def _get_log_color(self, line: str) -> str:
         """
