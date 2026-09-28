@@ -544,6 +544,7 @@ class TestConversionIntegration:
             
             output_lines.append(decoded_line.strip())
         
+        process.stdout.close()
         process.wait()
         
         # Assert: проверяем результат
@@ -1010,6 +1011,7 @@ class TestConversionIntegration:
             
             output_lines.append(decoded_line.strip())
         
+        process.stdout.close()
         process.wait()
         
         # Assert: проверяем результат
@@ -1757,6 +1759,7 @@ if __name__ == '__main__':
                 output_lines.append(decoded_line)
                 log_file.write(decoded_line)
             
+            process.stdout.close()
             exit_code = process.wait()
             log_file.flush()
             

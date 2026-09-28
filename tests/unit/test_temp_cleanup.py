@@ -12,6 +12,7 @@ from src.converters.base.converter import BaseConverter
 
 class TestConverter(BaseConverter):
     """Тестовый конвертер для проверки базовой функциональности"""
+    __test__ = False
     
     def _validate_specific(self):
         """Специфичная валидация"""
