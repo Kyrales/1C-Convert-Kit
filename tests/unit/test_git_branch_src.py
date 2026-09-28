@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from core.convert import run_conversion
+from core.convert import run_conversion, source_git_branch
 from converters.registry import ConverterRegistry
 
 
@@ -73,6 +73,22 @@ def test_switches_source_branch_and_restores_after_conversion(source_repo, tmp_p
     assert git(repo, "branch", "--show-current") == original
 
 
+@pytest.mark.parametrize("result", [0, 1])
+def test_switches_to_remote_tracking_ref_and_restores_original_branch(source_repo, tmp_path, monkeypatch, result):
+    repo, source, original = source_repo
+    branch = "origin/feature/00-00001871_requests_subsystem"
+    git(repo, "update-ref", "refs/remotes/" + branch, "release")
+
+    exit_code, seen = run_with_converter(
+        tmp_path, source, monkeypatch, convert_result=result, branch=branch
+    )
+
+    assert exit_code == result
+    assert seen == ["release"]
+    assert git(repo, "branch", "--show-current") == original
+    assert not git(repo, "branch", "--list", branch)
+
+
 @pytest.mark.parametrize("problem", ["dirty", "untracked", "missing_branch"])
 def test_git_problem_stops_conversion(source_repo, tmp_path, monkeypatch, problem):
     repo, source, original = source_repo
@@ -128,6 +144,41 @@ def test_rejects_destination_inside_source_repository(source_repo, tmp_path, mon
     assert exit_code == 1
     assert seen == []
     assert git(repo, "branch", "--show-current") == original
+
+
+def test_allows_ignored_destination_inside_repository_and_restores_branch(source_repo):
+    repo, source, original = source_repo
+    (repo / '.gitignore').write_text('build/\n', encoding='utf-8')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'commit', '-qm', 'ignore build')
+    git(repo, 'switch', '-q', 'release')
+    (repo / '.gitignore').write_text('build/\n', encoding='utf-8')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'commit', '-qm', 'ignore build')
+    git(repo, 'switch', '-q', original)
+    output = repo / 'build' / 'out.cf'
+
+    with source_git_branch(str(source), 'release', str(output)):
+        output.parent.mkdir()
+        output.write_text('artifact', encoding='utf-8')
+
+    assert git(repo, 'branch', '--show-current') == original
+    assert git(repo, 'status', '--porcelain') == ''
+    assert output.read_text(encoding='utf-8') == 'artifact'
+
+
+def test_rejects_destination_not_ignored_on_target_branch_and_restores(source_repo):
+    repo, source, original = source_repo
+    (repo / '.gitignore').write_text('build/\n', encoding='utf-8')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'commit', '-qm', 'ignore build on original')
+
+    with pytest.raises(RuntimeError, match='целевой ветке'):
+        with source_git_branch(str(source), 'release', str(repo / 'build' / 'out.cf')):
+            pytest.fail('conversion must not start')
+
+    assert git(repo, 'branch', '--show-current') == original
+    assert git(repo, 'status', '--porcelain') == ''
 
 
 def test_empty_branch_uses_original_conversion_flow(source_repo, tmp_path, monkeypatch):
