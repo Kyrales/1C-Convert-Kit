@@ -735,7 +735,8 @@ class ProjectEditorDialog:
         window = sg.Window(
             'Доступные переменные',
             [[sg.Multiline(content, key='-HELP_TEXT-', size=(100, 30), horizontal_scroll=True,
-                           font=('Consolas', 10), right_click_menu=['', ['Копировать']])],
+                           font=('Consolas', 10), disabled=True,
+                           right_click_menu=['', ['Копировать']])],
              [sg.Button('Закрыть')]],
             modal=True, resizable=True, finalize=True,
         )
@@ -743,7 +744,6 @@ class ProjectEditorDialog:
         install_text_shortcuts(window)
         widget.bind('<Control-c>', lambda event: copy_selected_help_text(event.widget))
         widget.bind('<Control-C>', lambda event: copy_selected_help_text(event.widget))
-        widget.bind('<Key>', lambda event: 'break')
         while True:
             event, _ = window.read()
             if event == 'Копировать':
