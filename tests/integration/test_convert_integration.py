@@ -1166,7 +1166,7 @@ class TestConversionIntegration:
             f.write('ScriptName=conf2cf\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_cf)}"\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
         assert exit_code == 0, "Выгрузка CF из серверной ИБ завершилась с ошибкой"
@@ -1191,7 +1191,7 @@ class TestConversionIntegration:
             f.write('ScriptName=conf2xml\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_xml_dir)}"\n')
             f.write('V8_CONF_CLEAN_DST=1\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
@@ -1218,7 +1218,7 @@ class TestConversionIntegration:
             f.write('ScriptName=conf2edt\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_edt_project)}"\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
         assert exit_code == 0, "Выгрузка EDT из серверной ИБ завершилась с ошибкой"
@@ -1250,7 +1250,7 @@ class TestConversionIntegration:
             f.write('V8_CONVERT_TOOL=ibcmd\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_cf)}"\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
         assert exit_code == 0, "Выгрузка CF из серверной ИБ через IBCMD завершилась с ошибкой"
@@ -1279,7 +1279,7 @@ class TestConversionIntegration:
             f.write('V8_CONVERT_TOOL=ibcmd\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_xml_dir)}"\n')
             f.write('V8_CONF_CLEAN_DST=1\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
@@ -1354,7 +1354,7 @@ class TestConversionIntegration:
         """
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
         empty_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
-        server_ib = '/Skantor\\test_for_1c_convert_kit_2ib'
+        server_ib = '/Skantor2\\test_for_1c_convert_kit_2ib'
         self._clear_server_ib_with_cf(base_env, server_ib, empty_cf)
         src_xml = project_root / 'tests' / 'fixtures' / 'cf' / 'ConfXML'
         tmp_env = self.output_dir / 'xml2server_designer.env'
@@ -1385,7 +1385,7 @@ class TestConversionIntegration:
         """
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
         empty_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
-        server_ib = '/Skantor\\test_for_1c_convert_kit_2ib'
+        server_ib = '/Skantor2\\test_for_1c_convert_kit_2ib'
         self._clear_server_ib_with_cf(base_env, server_ib, empty_cf)
         src_xml = project_root / 'tests' / 'fixtures' / 'cf' / 'ConfXML'
         base_vars = load_env_file(str(base_env), silent=True)
@@ -1421,7 +1421,7 @@ class TestConversionIntegration:
         - В некоторых окружениях импорт может быть недоступен, тест корректно помечается skipped
         """
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
-        server_ib = '/Skantor\\test_for_1c_convert_kit_2ib'
+        server_ib = '/Skantor2\\test_for_1c_convert_kit_2ib'
         empty_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
         self._clear_server_ib_with_cf(base_env, server_ib, empty_cf)
         demo_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'demo_otus_edt.cf'
@@ -1454,7 +1454,7 @@ class TestConversionIntegration:
         - Проверить состояние базы выгрузкой в XML (наличие Configuration.xml)
         """
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
-        server_ib = '/Skantor\\test_for_1c_convert_kit_2ib'
+        server_ib = '/Skantor2\\test_for_1c_convert_kit_2ib'
         empty_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
         self._clear_server_ib_with_cf(base_env, server_ib, empty_cf)
         demo_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'demo_otus_edt.cf'
@@ -1493,7 +1493,7 @@ class TestConversionIntegration:
             f.write('V8_CONVERT_TOOL=ibcmd\n')
             f.write('V8_IB_USER="Администратор"\n')
             f.write('V8_IB_PWD="123456"\n')
-            f.write('V8_SRC_PATH="/Skantor\\test_for_1c_convert_kit"\n')
+            f.write('V8_SRC_PATH="/Skantor2\\test_for_1c_convert_kit"\n')
             f.write(f'V8_DST_PATH="{str(dst_edt_project)}"\n')
         exit_code = run_conversion([str(base_env), str(tmp_env)])
         assert exit_code == 0, "Выгрузка EDT из серверной ИБ через IBCMD завершилась с ошибкой"

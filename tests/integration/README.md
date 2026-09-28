@@ -153,14 +153,14 @@
 - Загрузка XML конфигурации в серверную ИБ через 1cv8.exe (DESIGNER)
 - Этапы:
   - Очистка серверной базы загрузкой пустого CF (`tests/fixtures/edt_xml/ПустаяКонфигурация.cf`)
-  - Импорт XML (`tests/fixtures/cf/ConfXML`) в `/Skantor\test_for_1c_convert_kit_2ib`
+  - Импорт XML (`tests/fixtures/cf/ConfXML`) в `/Skantor2\test_for_1c_convert_kit_2ib`
   - Верификация: выгрузка в XML через DESIGNER и проверка `Configuration.xml`
 
 **Тест 33: test_conf2ib_from_xml_to_server_ib_ibcmd**
 - Загрузка XML конфигурации в серверную ИБ через IBCMD
 - Этапы:
   - Очистка серверной базы пустым CF
-  - Импорт XML в `/Skantor\test_for_1c_convert_kit_2ib` через IBCMD
+  - Импорт XML в `/Skantor2\test_for_1c_convert_kit_2ib` через IBCMD
   - Верификация: выгрузка в XML через DESIGNER
 - Примечание: пропускается, если параметры серверной БД для IBCMD не настроены или импорт недоступен
 
@@ -175,7 +175,7 @@
 - Загрузка CF конфигурации в серверную ИБ через IBCMD
 - Этапы:
   - Очистка серверной базы пустым CF
-  - Импорт CF (`tests/fixtures/edt_xml/demo_otus_edt.cf`) в `/Skantor\test_for_1c_convert_kit_2ib` через IBCMD
+  - Импорт CF (`tests/fixtures/edt_xml/demo_otus_edt.cf`) в `/Skantor2\test_for_1c_convert_kit_2ib` через IBCMD
   - Верификация: выгрузка в XML через DESIGNER
 - Примечание: пропускается, если параметры серверной БД для IBCMD не настроены или импорт недоступен
 
@@ -239,7 +239,7 @@ V8_IB_PWD="123456"
 ```env
 V8_SRC_PATH="/S<server>\<base>"
 # пример:
-V8_SRC_PATH="/Skantor\test_for_1c_convert_kit"
+V8_SRC_PATH="/Skantor2\test_for_1c_convert_kit"
 ```
 
 ## 🚀 Запуск тестов

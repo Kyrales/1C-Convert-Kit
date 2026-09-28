@@ -1212,7 +1212,7 @@ class IbcmdToolWrapper(ToolWrapper):
             Серверная ИБ (MSSQLServer):
                 >>> env = {
                 ...     'IBCMD_TOOL': r'C:/Program Files/1cv8/8.3.27.1989/bin/ibcmd.exe',
-                ...     'V8_IB_SERVER': 'kantor',
+                ...     'V8_IB_SERVER': 'kantor2',
                 ...     'V8_IB_NAME': 'test_for_1c_convert_kit_2ib',
                 ...     'V8_DB_SRV_DBMS': 'MSSQLServer',
                 ...     'V8_DB_SRV_USR': 'sa',
