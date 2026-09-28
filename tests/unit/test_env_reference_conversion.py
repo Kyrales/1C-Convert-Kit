@@ -33,6 +33,34 @@ def test_merged_branch_expands_destination(tmp_path, monkeypatch):
     assert seen[0]["V8_DST_PATH"] == str(destination)
 
 
+def test_branch_path_separator_is_sanitized_in_output_only(tmp_path, monkeypatch):
+    env = tmp_path / "project.env"
+    branch = "origin/feature/00-00001871_requests_subsystem"
+    env.write_text(
+        "ScriptName=conf2cf\nV8_SRC_PATH=source\nGIT_BRANCH_SRC=" + branch + "\n",
+        encoding="utf-8",
+    )
+    seen = []
+    branches = []
+
+    class Converter:
+        def __init__(self, values, **kwargs):
+            seen.append(values)
+
+        def validate(self):
+            pass
+
+        def convert(self):
+            return 0
+
+    monkeypatch.setattr(ConverterRegistry, "get_converter", lambda self, name: Converter)
+    monkeypatch.setattr(convert, "source_git_branch", lambda _src, branch_name, _dst: branches.append(branch_name) or nullcontext())
+    output = str(tmp_path / "sppr_%GIT_BRANCH_SRC%.cf")
+    assert convert.run_conversion([str(env)], output) == 0
+    assert seen[0]["V8_DST_PATH"] == str(tmp_path / "sppr_origin_feature_00-00001871_requests_subsystem.cf")
+    assert branches == [branch]
+
+
 def test_output_expands_absolute_root_before_normalizing(tmp_path, monkeypatch):
     env = tmp_path / "project.env"
     env.write_text("ScriptName=conf2cf\nV8_SRC_PATH=source\nROOT=" + str(tmp_path) + "\n", encoding="utf-8")

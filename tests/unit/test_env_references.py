@@ -14,6 +14,30 @@ def test_expands_nested_and_unicode_references():
     assert values["V8_DST_PATH"] == "sppr_%GIT_BRANCH_SRC%.cf"
 
 
+def test_branch_reference_is_safe_in_destination_but_branch_stays_literal():
+    branch = "origin/feature/00-00001871_requests_subsystem"
+    values = {
+        "GIT_BRANCH_SRC": branch,
+        "V8_DST_PATH": "build/sppr_%GIT_BRANCH_SRC%.cf",
+        "LABEL": "%GIT_BRANCH_SRC%",
+    }
+    result = resolve_env_references(values, {})
+    assert result["V8_DST_PATH"] == "build/sppr_origin_feature_00-00001871_requests_subsystem.cf"
+    assert result["GIT_BRANCH_SRC"] == branch
+    assert result["LABEL"] == branch
+
+
+def test_branch_reference_is_safe_through_nested_destination_reference():
+    values = {
+        "GIT_BRANCH_SRC": "origin/feature/work",
+        "OUTPUT_NAME": "sppr_%GIT_BRANCH_SRC%.cf",
+        "V8_DST_PATH": "build/%OUTPUT_NAME%",
+    }
+    result = resolve_env_references(values, {})
+    assert result["V8_DST_PATH"] == "build/sppr_origin_feature_work.cf"
+    assert result["OUTPUT_NAME"] == "sppr_origin/feature/work.cf"
+
+
 def test_env_values_even_empty_take_precedence_over_system():
     values = {"EMPTY": "", "BRANCH": "develop", "A": "%EMPTY%", "B": "%BRANCH%"}
     result = resolve_env_references(values, {"EMPTY": "secret", "BRANCH": "system"})
