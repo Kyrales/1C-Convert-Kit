@@ -76,22 +76,52 @@ def source_git_branch(src_path: str, branch: str, dst_path: str):
     original_commit = git('rev-parse', 'HEAD') if not original_branch else ''
     if git('status', '--porcelain', '--untracked-files=all'):
         raise RuntimeError(f'В репозитории есть незакоммиченные изменения: {repo}')
-    git('show-ref', '--verify', f'refs/heads/{branch}')
+    def ref_exists(ref: str) -> bool:
+        return subprocess.run(
+            ['git', '-C', str(git_dir), 'show-ref', '--verify', '--quiet', ref],
+            capture_output=True,
+        ).returncode == 0
+
+    def destination_is_ignored() -> bool:
+        return subprocess.run(
+            ['git', '-C', str(git_dir), 'check-ignore', '--quiet', '--', str(Path(dst_path).resolve())],
+            capture_output=True,
+        ).returncode == 0
+
+    local_ref = f'refs/heads/{branch}'
+    remote_ref = f'refs/remotes/{branch}'
+    if ref_exists(local_ref):
+        switch_target = branch
+        remote_tracking = False
+    elif ref_exists(remote_ref):
+        switch_target = remote_ref
+        remote_tracking = True
+    else:
+        raise RuntimeError(f'Ветка Git недоступна локально: {branch}. Проверьте имя или выполните git fetch.')
 
     switched = branch != original_branch
+    destination_inside_repo = False
     if switched:
         try:
             Path(dst_path).resolve().relative_to(git_dir.resolve())
         except ValueError:
             pass
         else:
-            raise RuntimeError(f'Путь назначения находится в переключаемом Git-репозитории: {dst_path}')
+            destination_inside_repo = True
+            if not destination_is_ignored():
+                raise RuntimeError(f'Путь назначения внутри Git-репозитория не игнорируется Git: {dst_path}')
     if switched:
-        git('switch', '--', branch)
-        logger.info(f'Git: переключено на ветку {branch} ({repo})')
+        if remote_tracking:
+            git('switch', '--detach', switch_target)
+            logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
+        else:
+            git('switch', '--', switch_target)
+            logger.info(f'Git: переключено на ветку {branch} ({repo})')
     else:
         logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
     try:
+        if destination_inside_repo and not destination_is_ignored():
+            raise RuntimeError(f'Путь назначения в целевой ветке не игнорируется Git: {dst_path}')
         if SourceDetector.detect(src_path) not in (SourceType.XML, SourceType.EDT):
             raise RuntimeError(f'В ветке {branch} источник не является XML-каталогом или EDT-проектом: {src_path}')
         yield
