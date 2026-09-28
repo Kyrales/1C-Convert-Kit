@@ -105,6 +105,19 @@ class TestProjectEditorLogic(unittest.TestCase):
         )
         self.assertEqual(branch_type, 'text')
 
+        self.assertEqual(dialog._detect_param_type(
+            'EDTCLI_TOOL', self.params_descriptions['common']['EDTCLI_TOOL']
+        ), 'path_file')
+        self.assertEqual(dialog._detect_param_type(
+            'V8_BASE_IB', self.params_descriptions['common']['V8_BASE_IB']
+        ), 'text')
+        self.assertEqual(dialog._detect_param_type(
+            'V8_SRC_PATH', self.params_descriptions['conf2xml']['V8_SRC_PATH']
+        ), 'path_mixed')
+        self.assertEqual(dialog._detect_param_type(
+            'V8_DST_PATH', self.params_descriptions['conf2ib']['V8_DST_PATH']
+        ), 'path_folder')
+
     def test_branch_field_has_no_browse_button(self):
         dialog = ProjectEditorDialog(params_descriptions=self.params_descriptions, mode='add')
         layout, title = dialog._create_layout(script_name='conf2cf')
@@ -112,7 +125,35 @@ class TestProjectEditorLogic(unittest.TestCase):
         try:
             self.assertIn('-VAL_GIT_BRANCH_SRC-', window.AllKeysDict)
             self.assertNotIn('-BROWSE_GIT_BRANCH_SRC-', window.AllKeysDict)
-            self.assertIn('-BROWSE_V8_SRC_PATH-', window.AllKeysDict)
+            self.assertIn('-BROWSE_FOLDER_V8_SRC_PATH-', window.AllKeysDict)
+        finally:
+            window.close()
+
+    def test_mixed_source_offers_file_and_folder_pickers(self):
+        dialog = ProjectEditorDialog(params_descriptions=self.params_descriptions, mode='add')
+        layout, title = dialog._create_layout(script_name='conf2xml')
+        window = sg.Window(title, layout, finalize=True)
+        try:
+            self.assertIn('-BROWSE_FILE_V8_SRC_PATH-', window.AllKeysDict)
+            self.assertIn('-BROWSE_FOLDER_V8_SRC_PATH-', window.AllKeysDict)
+        finally:
+            window.close()
+
+    def test_rebuild_keeps_checked_values_and_unchecked_state(self):
+        dialog = ProjectEditorDialog(params_descriptions=self.params_descriptions, mode='add')
+        state = dialog._capture_form_values({
+            '-NAME-': 'Project',
+            '-CHK_GIT_BRANCH_SRC-': True,
+            '-VAL_GIT_BRANCH_SRC-': 'origin/feature/work',
+            '-CHK_EDTCLI_TOOL-': False,
+            '-VAL_EDTCLI_TOOL-': 'C:/old/1cedtcli.exe',
+        })
+        self.assertEqual(state['params'], {'GIT_BRANCH_SRC': 'origin/feature/work'})
+        layout, title = dialog._create_layout(script_name='conf2cf', saved_values=state)
+        window = sg.Window(title, layout, finalize=True)
+        try:
+            self.assertEqual(window['-VAL_GIT_BRANCH_SRC-'].get(), 'origin/feature/work')
+            self.assertFalse(window['-CHK_EDTCLI_TOOL-'].get())
         finally:
             window.close()
     
