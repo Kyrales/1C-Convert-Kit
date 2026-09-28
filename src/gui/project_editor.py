@@ -17,6 +17,7 @@ from .sg_import import sg
 from ..core.convert import load_env_file, merge_env_files
 from .constants import COLORS, PROJECTS_DIR
 from .variable_help import format_variable_help
+from .text_shortcuts import handle_control_keypress, install_text_shortcuts, prepare_text_widget
 
 
 def copy_selected_help_text(widget: object) -> str:
@@ -302,6 +303,9 @@ class ProjectEditorDialog:
             return False
         try:
             _ = widget.focus_set()
+            if sequence == '<<Undo>>' and hasattr(widget, '_convert_kit_entry_history'):
+                widget._convert_kit_entry_history.undo()
+                return True
             _ = widget.event_generate(sequence)
             return True
         except Exception:
@@ -324,52 +328,12 @@ class ProjectEditorDialog:
         except Exception:
             return False
 
-    def _handle_select_all_event(self, event) -> str:
-        """Обработчик Ctrl+A для текстовых полей."""
-        try:
-            widget = getattr(event, 'widget', None)
-            if widget is not None:
-                _ = widget.focus_set()
-                if hasattr(widget, 'select_range'):
-                    _ = widget.select_range(0, 'end')
-                    if hasattr(widget, 'icursor'):
-                        _ = widget.icursor('end')
-                else:
-                    _ = widget.event_generate('<<SelectAll>>')
-        except Exception:
-            pass
-        return 'break'
-
-    def _handle_widget_shortcut(self, event, sequence: str) -> str:
-        """Обработчик стандартных горячих клавиш буфера обмена для текстовых полей."""
-        try:
-            widget = getattr(event, 'widget', None)
-            if widget is not None:
-                _ = widget.focus_set()
-                _ = widget.event_generate(sequence)
-        except Exception:
-            pass
-        return 'break'
-
     def _handle_control_keypress(self, event):
-        """
-        Обрабатывает Ctrl+буква через keycode, чтобы горячие клавиши
-        работали и в неанглийских раскладках Windows.
-        """
-        keycode = getattr(event, 'keycode', None)
-        shortcuts = {
-            67: '<<Copy>>',      # C / С
-            86: '<<Paste>>',     # V / М
-            88: '<<Cut>>',       # X / Ч
-            90: '<<Undo>>',      # Z / Я
-            65: '<<SelectAll>>', # A / Ф
-        }
-        sequence = shortcuts.get(keycode)
-        if not sequence:
-            return None
-        if sequence == '<<SelectAll>>':
-            return self._handle_select_all_event(event)
-        return self._handle_widget_shortcut(event, sequence)
+        return handle_control_keypress(event)
+
+    def _prepare_input_widget(self, widget) -> None:
+        """Сохраняет совместимость с проверками поля ввода."""
+        prepare_text_widget(widget)
     
     def _create_layout(
         self,
@@ -736,6 +700,7 @@ class ProjectEditorDialog:
             modal=True, resizable=True, finalize=True,
         )
         widget = window['-HELP_TEXT-'].Widget
+        install_text_shortcuts(window)
         widget.bind('<Control-c>', lambda event: copy_selected_help_text(event.widget))
         widget.bind('<Control-C>', lambda event: copy_selected_help_text(event.widget))
         widget.bind('<Key>', lambda event: 'break')
@@ -763,17 +728,7 @@ class ProjectEditorDialog:
             icon=str(icon_path) if icon_path.exists() else None
         )
         
-        # Включаем undo/redo для всех полей Input (включая Наименование)
-        for key in self.window.AllKeysDict:  # type: ignore[attr-defined, union-attr]
-            if isinstance(key, str) and (key.startswith('-VAL_') or key == '-NAME-'):
-                element = self.window[key]  # type: ignore[index, union-attr]
-                if hasattr(element, 'Widget') and hasattr(element.Widget, 'configure'):  # type: ignore[attr-defined]
-                    try:
-                        # Включаем undo для Entry виджетов
-                        _ = element.Widget.configure(undo=True, maxundo=-1)  # type: ignore[attr-defined]
-                        _ = element.Widget.bind('<Control-KeyPress>', self._handle_control_keypress)  # type: ignore[attr-defined]
-                    except:
-                        pass
+        install_text_shortcuts(self.window)
         
         # Восстанавливаем сохраненные значения если есть
         if saved_values:
