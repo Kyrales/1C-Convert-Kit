@@ -6,14 +6,17 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .project_scanner import ProjectDict
 
 from .sg_import import sg
-from ..core.convert import load_env_file
+from ..core.convert import load_env_file, merge_env_files
 from .constants import COLORS, PROJECTS_DIR
+from .variable_help import format_variable_help
 
 
 class ProjectEditorDialog:
@@ -453,7 +456,8 @@ class ProjectEditorDialog:
         # Заголовок для параметров
         layout.append([
             sg.Text('Параметры проекта:', text_color=COLORS['primary'], 
-                   background_color=COLORS['bg'], font=('Consolas', 10, 'bold'))
+                   background_color=COLORS['bg'], font=('Consolas', 10, 'bold')),
+            sg.Button('Переменные %', key='-VARIABLE_HELP-')
         ])
         
         # Создаем колонку с прокруткой для параметров
@@ -689,6 +693,39 @@ class ProjectEditorDialog:
                           text_color=COLORS['error'])
             return None
     
+    def _collect_variable_help_values(self, form_values: "dict[str, object]") -> "dict[str, str]":
+        base_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
+        files = base_files[:1]
+        initial_values = dict(self.base_env_params)
+        if self.mode in ('edit', 'copy') and self.project_data.get('env_path'):
+            project_path = Path(str(self.project_data['env_path']))
+            project_dir = project_path.parent
+            files += sorted(project_dir.glob('*.env'))
+            initial_values.update(load_env_file(str(project_path), silent=True) or {})
+        values = merge_env_files([str(path) for path in files], silent=True) or {}
+        script = form_values.get('-SCRIPT-')
+        if script:
+            values['ScriptName'] = str(script)
+        for key, checked in form_values.items():
+            if not isinstance(key, str) or not key.startswith('-CHK_') or not key.endswith('-') or not checked:
+                continue
+            name = key[5:-1]
+            value = str(form_values.get('-VAL_{}-'.format(name), ''))
+            if value and not value.endswith('(base_1.env)') and value != initial_values.get(name):
+                values[name] = value
+        return values
+
+    def _show_variable_help(self, form_values: "dict[str, object]") -> None:
+        content = format_variable_help(self._collect_variable_help_values(form_values), os.environ)
+        window = sg.Window(
+            'Доступные переменные',
+            [[sg.Multiline(content, size=(100, 30), disabled=True, horizontal_scroll=True,
+                           font=('Consolas', 10))], [sg.Button('Закрыть')]],
+            modal=True, resizable=True, finalize=True,
+        )
+        window.read()
+        window.close()
+
     def _show_window(self, script_name: str | None = None, saved_values: "dict[str, str | dict[str, str]] | None" = None) -> "dict[str, str | dict[str, str]] | None":
         """Внутренний метод для показа окна"""
         layout, title = self._create_layout(script_name=script_name, saved_values=saved_values)
@@ -747,6 +784,9 @@ class ProjectEditorDialog:
             if event in (sg.WIN_CLOSED, '-CANCEL-'):  # type: ignore[attr-defined]
                 self.window.close()  # type: ignore[attr-defined]
                 return None
+
+            elif event == '-VARIABLE_HELP-':
+                self._show_variable_help(values)
             
             # Изменение скрипта - возвращаем специальный результат для пересоздания окна
             elif event == '-SCRIPT-':
