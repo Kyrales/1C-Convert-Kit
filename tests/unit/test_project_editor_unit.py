@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from src.gui.project_editor import ProjectEditorDialog
 from src.gui.constants import PARAMS_DESC_FILE
+from src.gui.sg_import import sg
 
 
 class TestProjectEditorLogic(unittest.TestCase):
@@ -97,6 +98,23 @@ class TestProjectEditorLogic(unittest.TestCase):
             'Путь к исполняемому файлу 1С:Предприятие 1Cv8.exe'
         )
         self.assertEqual(file_type, 'path_file')
+
+        # У имени ветки есть описание XML-каталога, но само значение не путь.
+        branch_type = dialog._detect_param_type(
+            'GIT_BRANCH_SRC', self.params_descriptions['common']['GIT_BRANCH_SRC']
+        )
+        self.assertEqual(branch_type, 'text')
+
+    def test_branch_field_has_no_browse_button(self):
+        dialog = ProjectEditorDialog(params_descriptions=self.params_descriptions, mode='add')
+        layout, title = dialog._create_layout(script_name='conf2cf')
+        window = sg.Window(title, layout, finalize=True)
+        try:
+            self.assertIn('-VAL_GIT_BRANCH_SRC-', window.AllKeysDict)
+            self.assertNotIn('-BROWSE_GIT_BRANCH_SRC-', window.AllKeysDict)
+            self.assertIn('-BROWSE_V8_SRC_PATH-', window.AllKeysDict)
+        finally:
+            window.close()
     
     def test_validate_project_name_valid(self):
         """Тест валидации корректного имени проекта"""
