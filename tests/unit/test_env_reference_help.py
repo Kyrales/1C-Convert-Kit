@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.gui.project_editor import ProjectEditorDialog
+from src.gui.project_editor import ProjectEditorDialog, copy_selected_help_text
 from src.gui.variable_help import format_variable_help
 
 
@@ -12,6 +12,25 @@ def test_help_lists_full_values_and_escapes_newlines():
     assert "%GIT_BRANCH_SRC% = develop" in text
     assert "%TOKEN% = secret\\nsecond" in text
     assert "%TEMP% = C:\\Temp" in text
+
+
+def test_copy_selected_help_text_uses_widget_clipboard():
+    class Widget:
+        copied = None
+
+        def get(self, start, end):
+            assert (start, end) == ("sel.first", "sel.last")
+            return "%GIT_BRANCH_SRC%"
+
+        def clipboard_clear(self):
+            self.copied = ""
+
+        def clipboard_append(self, value):
+            self.copied = value
+
+    widget = Widget()
+    assert copy_selected_help_text(widget) == "break"
+    assert widget.copied == "%GIT_BRANCH_SRC%"
 
 
 def test_help_uses_all_project_files_and_active_form_values(tmp_path, monkeypatch):

@@ -19,6 +19,17 @@ from .constants import COLORS, PROJECTS_DIR
 from .variable_help import format_variable_help
 
 
+def copy_selected_help_text(widget: object) -> str:
+    """Копирует выделение справки в системный буфер обмена."""
+    try:
+        selected = widget.get('sel.first', 'sel.last')
+    except Exception:
+        return 'break'
+    widget.clipboard_clear()
+    widget.clipboard_append(selected)
+    return 'break'
+
+
 class ProjectEditorDialog:
     """Диалог добавления/изменения/копирования проекта"""
     
@@ -719,11 +730,21 @@ class ProjectEditorDialog:
         content = format_variable_help(self._collect_variable_help_values(form_values), os.environ)
         window = sg.Window(
             'Доступные переменные',
-            [[sg.Multiline(content, size=(100, 30), disabled=True, horizontal_scroll=True,
-                           font=('Consolas', 10))], [sg.Button('Закрыть')]],
+            [[sg.Multiline(content, key='-HELP_TEXT-', size=(100, 30), horizontal_scroll=True,
+                           font=('Consolas', 10), right_click_menu=['', ['Копировать']])],
+             [sg.Button('Закрыть')]],
             modal=True, resizable=True, finalize=True,
         )
-        window.read()
+        widget = window['-HELP_TEXT-'].Widget
+        widget.bind('<Control-c>', lambda event: copy_selected_help_text(event.widget))
+        widget.bind('<Control-C>', lambda event: copy_selected_help_text(event.widget))
+        widget.bind('<Key>', lambda event: 'break')
+        while True:
+            event, _ = window.read()
+            if event == 'Копировать':
+                copy_selected_help_text(widget)
+            elif event in (sg.WIN_CLOSED, 'Закрыть'):
+                break
         window.close()
 
     def _show_window(self, script_name: str | None = None, saved_values: "dict[str, str | dict[str, str]] | None" = None) -> "dict[str, str | dict[str, str]] | None":
