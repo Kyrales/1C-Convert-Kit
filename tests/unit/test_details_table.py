@@ -14,7 +14,7 @@ sys.path.insert(0, str(project_root / 'src'))
 
 from core.convert import load_env_file
 
-def test_details_table_logic():
+def check_details_table_logic():
     """
     Тестирует логику формирования таблицы деталей:
     1. ScriptName всегда первым
@@ -135,7 +135,7 @@ def test_details_table_logic():
     
     return True
 
-def test_param_descriptions():
+def check_param_descriptions():
     """
     Тестирует наличие описаний для всех параметров из проектов
     """
@@ -255,14 +255,23 @@ def test_param_descriptions():
         print("="*80)
         return True
 
+def test_details_table_logic():
+    assert check_details_table_logic()
+
+
+def test_param_descriptions():
+    assert check_param_descriptions()
+
+
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
     print("Запуск тестов...\n")
     
     # Тест 1: Логика таблицы деталей
-    result1 = test_details_table_logic()
+    result1 = check_details_table_logic()
     
     # Тест 2: Наличие описаний параметров
-    result2 = test_param_descriptions()
+    result2 = check_param_descriptions()
     
     # Итоговый результат
     if result1 and result2:

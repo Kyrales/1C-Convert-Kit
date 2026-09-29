@@ -7,7 +7,7 @@
 from pathlib import Path
 
 # Версия приложения
-VERSION = "1.4.1"
+VERSION = "1.5.1"
 
 # Цветовая схема Cyberpunk
 COLORS = {

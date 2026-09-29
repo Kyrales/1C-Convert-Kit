@@ -21,6 +21,7 @@ from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DI
 from .conversion_runner import ConversionRunner
 from .project_editor import ProjectEditorDialog
 from .project_scanner import GROUP_ICON, MAX_GROUP_DEPTH, ITEM_TYPE_GROUP, ITEM_TYPE_PROJECT, ProjectScanner
+from .text_shortcuts import install_text_shortcuts
 
 
 class CyberpunkGUI:
@@ -52,6 +53,7 @@ class CyberpunkGUI:
             return_keyboard_events=True,
             icon=str(icon_path) if icon_path.exists() else None,
         )
+        install_text_shortcuts(self.window)
 
         self.table = self.window["-TABLE-"]  # type: ignore[index]
         self.details_table = self.window["-DETAILS_TABLE-"]  # type: ignore[index]
@@ -895,6 +897,7 @@ class CyberpunkGUI:
             [sg.Button("Переместить", key="-OK-"), sg.Button("Отмена", key="-CANCEL-")],
         ]
         window = sg.Window("Переместить в группу", layout, modal=True, finalize=True, background_color=COLORS["bg"])  # type: ignore[attr-defined]
+        install_text_shortcuts(window)
         chosen: Path | None = None
         while True:
             event, values = window.read()  # type: ignore[attr-defined]
@@ -918,6 +921,7 @@ class CyberpunkGUI:
             [sg.Button("Сохранить", key="-OK-"), sg.Button("Отмена", key="-CANCEL-")],
         ]
         window = sg.Window(title, layout, modal=True, finalize=True, background_color=COLORS["bg"])  # type: ignore[attr-defined]
+        install_text_shortcuts(window)
         try:
             input_element = window["-GROUP_NAME-"]  # type: ignore[index]
             if hasattr(input_element, "set_focus"):

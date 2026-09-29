@@ -21,6 +21,8 @@
 import os
 import sys
 import argparse
+import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -30,10 +32,106 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 # Импортируем Logger из базового конвертера
-from converters.base.converter import Logger  # type: ignore
+from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
+from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
 logger = Logger(silent=False, debug=False)
+
+
+@contextmanager
+def source_git_branch(src_path: str, branch: str, dst_path: str):
+    """Временно переключает Git-репозиторий XML/EDT источника на ветку."""
+    if not branch:
+        yield
+        return
+
+    source = Path(src_path)
+    source_type = SourceDetector.detect(src_path)
+    if (source_type not in (SourceType.XML, SourceType.EDT, SourceType.UNKNOWN)
+            or source.is_file() or source.suffix.lower() in ('.cf', '.cfe', '.epf', '.erf', '.dt', '.xml')):
+        yield
+        return
+
+    git_dir = source
+    while not git_dir.is_dir():
+        parent = git_dir.parent
+        if parent == git_dir:
+            raise RuntimeError(f'Не найден существующий каталог для источника: {src_path}')
+        git_dir = parent
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ['git', '-C', str(git_dir), *args], capture_output=True,
+            text=True, encoding='utf-8', errors='replace',
+        )
+        if result.returncode:
+            details = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(f"Ошибка Git ({' '.join(args)}): {details}")
+        return result.stdout.strip()
+
+    repo = git('rev-parse', '--show-toplevel')
+    git_dir = Path(repo)
+    original_branch = git('branch', '--show-current')
+    original_commit = git('rev-parse', 'HEAD') if not original_branch else ''
+    if git('status', '--porcelain', '--untracked-files=all'):
+        raise RuntimeError(f'В репозитории есть незакоммиченные изменения: {repo}')
+    def ref_exists(ref: str) -> bool:
+        return subprocess.run(
+            ['git', '-C', str(git_dir), 'show-ref', '--verify', '--quiet', ref],
+            capture_output=True,
+        ).returncode == 0
+
+    def destination_is_ignored() -> bool:
+        return subprocess.run(
+            ['git', '-C', str(git_dir), 'check-ignore', '--quiet', '--', str(Path(dst_path).resolve())],
+            capture_output=True,
+        ).returncode == 0
+
+    local_ref = f'refs/heads/{branch}'
+    remote_ref = f'refs/remotes/{branch}'
+    if ref_exists(local_ref):
+        switch_target = branch
+        remote_tracking = False
+    elif ref_exists(remote_ref):
+        switch_target = remote_ref
+        remote_tracking = True
+    else:
+        raise RuntimeError(f'Ветка Git недоступна локально: {branch}. Проверьте имя или выполните git fetch.')
+
+    switched = branch != original_branch
+    destination_inside_repo = False
+    if switched:
+        try:
+            Path(dst_path).resolve().relative_to(git_dir.resolve())
+        except ValueError:
+            pass
+        else:
+            destination_inside_repo = True
+            if not destination_is_ignored():
+                raise RuntimeError(f'Путь назначения внутри Git-репозитория не игнорируется Git: {dst_path}')
+    if switched:
+        if remote_tracking:
+            git('switch', '--detach', switch_target)
+            logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
+        else:
+            git('switch', '--', switch_target)
+            logger.info(f'Git: переключено на ветку {branch} ({repo})')
+    else:
+        logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+    try:
+        if destination_inside_repo and not destination_is_ignored():
+            raise RuntimeError(f'Путь назначения в целевой ветке не игнорируется Git: {dst_path}')
+        if SourceDetector.detect(src_path) not in (SourceType.XML, SourceType.EDT):
+            raise RuntimeError(f'В ветке {branch} источник не является XML-каталогом или EDT-проектом: {src_path}')
+        yield
+    finally:
+        if switched:
+            if original_branch:
+                git('switch', '--', original_branch)
+            else:
+                git('switch', '--detach', original_commit)
+            logger.info(f'Git: восстановлена исходная ветка ({repo})')
 
 
 def load_env_file(env_path: str, silent: bool = False) -> Optional[Dict[str, str]]:
@@ -156,7 +254,7 @@ def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict
         for key, value in env_vars.items():
             if key in merged_vars and merged_vars[key] != value:
                 if not silent:
-                    logger.info(f"Параметр '{key}' переопределен: '{merged_vars[key]}' -> '{value}'")
+                    logger.info(f"Параметр '{key}' переопределен")
         
         # Объединяем, переопределяя существующие значения
         # Более поздние файлы (вложенные) имеют приоритет
@@ -190,8 +288,16 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     
     # Переопределяем путь назначения если передан
     if output_path:
-        env_vars['V8_DST_PATH'] = os.path.abspath(output_path)
-        logger.info(f"Используется переданный путь назначения: {output_path}")
+        env_vars['V8_DST_PATH'] = output_path
+        logger.info("Используется переданный путь назначения")
+
+    try:
+        env_vars = resolve_env_references(env_vars, os.environ)
+    except EnvReferenceError as error:
+        logger.error(str(error))
+        return 1
+    if output_path:
+        env_vars['V8_DST_PATH'] = os.path.abspath(env_vars['V8_DST_PATH'])
     
     # Получаем тип конвертации из ScriptName
     script_name = env_vars.get('ScriptName')
@@ -230,9 +336,10 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     
     # Создаем и запускаем конвертер
     try:
-        converter = converter_class(env_vars, silent=False, debug=debug)
-        converter.validate()
-        exit_code = converter.convert()
+        with source_git_branch(src_path, env_vars.get('GIT_BRANCH_SRC', '').strip(), dst_path):
+            converter = converter_class(env_vars, silent=False, debug=debug)
+            converter.validate()
+            exit_code = converter.convert()
         
         if exit_code == 0:
             # Проверяем наличие выходного файла
