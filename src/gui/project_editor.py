@@ -6,14 +6,29 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .project_scanner import ProjectDict
 
 from .sg_import import sg
-from ..core.convert import load_env_file
+from ..core.convert import load_env_file, merge_env_files
 from .constants import COLORS, PROJECTS_DIR
+from .variable_help import format_variable_help
+from .text_shortcuts import handle_control_keypress, install_text_shortcuts, prepare_text_widget
+
+
+def copy_selected_help_text(widget: object) -> str:
+    """Копирует выделение справки в системный буфер обмена."""
+    try:
+        selected = widget.get('sel.first', 'sel.last')
+    except Exception:
+        return 'break'
+    widget.clipboard_clear()
+    widget.clipboard_append(selected)
+    return 'break'
 
 
 class ProjectEditorDialog:
@@ -80,6 +95,22 @@ class ProjectEditorDialog:
         if isinstance(params_value, dict):
             return {str(k): str(v) for k, v in params_value.items()}
         return {}
+
+    def _capture_form_values(self, values: "dict[str, object]") -> "dict[str, str | dict[str, str]]":
+        """Сохраняет значения и состояние флажков при пересоздании окна."""
+        enabled = {
+            key[5:-1]: '1' if value else '0'
+            for key, value in values.items()
+            if isinstance(key, str) and key.startswith('-CHK_') and key.endswith('-')
+        }
+        params = {
+            key[5:-1]: str(value or '')
+            for key, value in values.items()
+            if isinstance(key, str) and key.startswith('-VAL_') and key.endswith('-')
+            and enabled.get(key[5:-1]) == '1'
+            and not str(value).endswith('(base_1.env)')
+        }
+        return {'name': str(values.get('-NAME-', '')), 'params': params, 'enabled': enabled}
     
     def _resolve_convert_tool(
         self,
@@ -188,12 +219,25 @@ class ProjectEditorDialog:
         Определяет тип параметра
         
         Returns:
-            str: 'path_file', 'path_folder', 'boolean', 'text'
+            str: 'path_file', 'path_folder', 'path_mixed', 'boolean', 'text'
         """
         desc_lower = description.lower()
         
-        if param_name == 'V8_CONVERT_TOOL':
+        if param_name in ('V8_CONVERT_TOOL', 'GIT_BRANCH_SRC', 'V8_BASE_IB'):
             return 'text'
+
+        if param_name.endswith('_TOOL'):
+            return 'path_file'
+
+        if (param_name in ('V8_SRC_PATH', 'V8_DST_PATH')
+                and 'информационной базе' in desc_lower
+                and ('/s' in desc_lower or 'серверная' in desc_lower)):
+            return 'path_folder'
+
+        if (param_name == 'V8_SRC_PATH'
+                and ('каталог' in desc_lower or 'проект' in desc_lower)
+                and 'файл' in desc_lower):
+            return 'path_mixed'
         
         # Булевы параметры (0 или 1)
         if 'установлена в 1' in desc_lower or 'если установлена' in desc_lower:
@@ -288,6 +332,9 @@ class ProjectEditorDialog:
             return False
         try:
             _ = widget.focus_set()
+            if sequence == '<<Undo>>' and hasattr(widget, '_convert_kit_entry_history'):
+                widget._convert_kit_entry_history.undo()
+                return True
             _ = widget.event_generate(sequence)
             return True
         except Exception:
@@ -310,52 +357,12 @@ class ProjectEditorDialog:
         except Exception:
             return False
 
-    def _handle_select_all_event(self, event) -> str:
-        """Обработчик Ctrl+A для текстовых полей."""
-        try:
-            widget = getattr(event, 'widget', None)
-            if widget is not None:
-                _ = widget.focus_set()
-                if hasattr(widget, 'select_range'):
-                    _ = widget.select_range(0, 'end')
-                    if hasattr(widget, 'icursor'):
-                        _ = widget.icursor('end')
-                else:
-                    _ = widget.event_generate('<<SelectAll>>')
-        except Exception:
-            pass
-        return 'break'
-
-    def _handle_widget_shortcut(self, event, sequence: str) -> str:
-        """Обработчик стандартных горячих клавиш буфера обмена для текстовых полей."""
-        try:
-            widget = getattr(event, 'widget', None)
-            if widget is not None:
-                _ = widget.focus_set()
-                _ = widget.event_generate(sequence)
-        except Exception:
-            pass
-        return 'break'
-
     def _handle_control_keypress(self, event):
-        """
-        Обрабатывает Ctrl+буква через keycode, чтобы горячие клавиши
-        работали и в неанглийских раскладках Windows.
-        """
-        keycode = getattr(event, 'keycode', None)
-        shortcuts = {
-            67: '<<Copy>>',      # C / С
-            86: '<<Paste>>',     # V / М
-            88: '<<Cut>>',       # X / Ч
-            90: '<<Undo>>',      # Z / Я
-            65: '<<SelectAll>>', # A / Ф
-        }
-        sequence = shortcuts.get(keycode)
-        if not sequence:
-            return None
-        if sequence == '<<SelectAll>>':
-            return self._handle_select_all_event(event)
-        return self._handle_widget_shortcut(event, sequence)
+        return handle_control_keypress(event)
+
+    def _prepare_input_widget(self, widget) -> None:
+        """Сохраняет совместимость с проверками поля ввода."""
+        prepare_text_widget(widget)
     
     def _create_layout(
         self,
@@ -384,6 +391,7 @@ class ProjectEditorDialog:
                 pass
         
         saved_params = self._get_saved_params(saved_values)
+        saved_enabled = saved_values.get('enabled', {}) if saved_values else {}
         convert_tool = self._resolve_convert_tool(project_params, saved_values)
         
         # Получаем параметры для выбранного скрипта
@@ -400,7 +408,10 @@ class ProjectEditorDialog:
             if not self._is_param_visible(param, current_script, convert_tool):
                 continue
             
-            param_enabled = param in project_params or param in saved_params
+            if isinstance(saved_enabled, dict) and param in saved_enabled:
+                param_enabled = saved_enabled[param] == '1'
+            else:
+                param_enabled = param in project_params or param in saved_params
             
             if info['required']:
                 required_params.append((param, info, param_enabled))
@@ -453,7 +464,8 @@ class ProjectEditorDialog:
         # Заголовок для параметров
         layout.append([
             sg.Text('Параметры проекта:', text_color=COLORS['primary'], 
-                   background_color=COLORS['bg'], font=('Consolas', 10, 'bold'))
+                   background_color=COLORS['bg'], font=('Consolas', 10, 'bold')),
+            sg.Button('Переменные %', key='-VARIABLE_HELP-')
         ])
         
         # Создаем колонку с прокруткой для параметров
@@ -559,6 +571,12 @@ class ProjectEditorDialog:
                                       disabled=not (is_enabled or is_required),
                                       metadata={'type': param_type})  # Сохраняем тип для обработки
                 params_column.append([checkbox] + marker_elements + [label, input_field, help_btn, browse_btn])
+            elif param_type == 'path_mixed':
+                file_btn = sg.Button('Ф', key=f'-BROWSE_FILE_{param}-', size=(2, 1),
+                                     tooltip='Выбрать файл', disabled=not (is_enabled or is_required))
+                folder_btn = sg.Button('П', key=f'-BROWSE_FOLDER_{param}-', size=(2, 1),
+                                       tooltip='Выбрать папку', disabled=not (is_enabled or is_required))
+                params_column.append([checkbox] + marker_elements + [label, input_field, help_btn, file_btn, folder_btn])
             else:
                 params_column.append([checkbox] + marker_elements + [label, input_field, help_btn])
         
@@ -646,8 +664,9 @@ class ProjectEditorDialog:
                 _ = window[value_key].update(disabled=not is_enabled, background_color=new_bg)  # type: ignore[index, attr-defined, union-attr, call-overload]
                 
                 # Обновляем доступность кнопки browse если есть
-                if browse_key in window.AllKeysDict:  # type: ignore[attr-defined, union-attr]
-                    _ = window[browse_key].update(disabled=not is_enabled)  # type: ignore[index, attr-defined, union-attr, call-overload]
+                for key in (browse_key, f'-BROWSE_FILE_{param}-', f'-BROWSE_FOLDER_{param}-'):
+                    if key in window.AllKeysDict:  # type: ignore[attr-defined, union-attr]
+                        _ = window[key].update(disabled=not is_enabled)  # type: ignore[index, attr-defined, union-attr, call-overload]
     
     def show(self) -> "dict[str, str | dict[str, str]] | None":
         """Показывает диалог и возвращает результат"""
@@ -689,6 +708,50 @@ class ProjectEditorDialog:
                           text_color=COLORS['error'])
             return None
     
+    def _collect_variable_help_values(self, form_values: "dict[str, object]") -> "dict[str, str]":
+        base_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
+        files = base_files[:1]
+        initial_values = dict(self.base_env_params)
+        if self.mode in ('edit', 'copy') and self.project_data.get('env_path'):
+            project_path = Path(str(self.project_data['env_path']))
+            project_dir = project_path.parent
+            files += sorted(project_dir.glob('*.env'))
+            initial_values.update(load_env_file(str(project_path), silent=True) or {})
+        values = merge_env_files([str(path) for path in files], silent=True) or {}
+        script = form_values.get('-SCRIPT-')
+        if script:
+            values['ScriptName'] = str(script)
+        for key, checked in form_values.items():
+            if not isinstance(key, str) or not key.startswith('-CHK_') or not key.endswith('-') or not checked:
+                continue
+            name = key[5:-1]
+            value = str(form_values.get('-VAL_{}-'.format(name), ''))
+            if value and not value.endswith('(base_1.env)') and value != initial_values.get(name):
+                values[name] = value
+        return values
+
+    def _show_variable_help(self, form_values: "dict[str, object]") -> None:
+        content = format_variable_help(self._collect_variable_help_values(form_values), os.environ)
+        window = sg.Window(
+            'Доступные переменные',
+            [[sg.Multiline(content, key='-HELP_TEXT-', size=(100, 30), horizontal_scroll=True,
+                           font=('Consolas', 10), disabled=True,
+                           right_click_menu=['', ['Копировать']])],
+             [sg.Button('Закрыть')]],
+            modal=True, resizable=True, finalize=True,
+        )
+        widget = window['-HELP_TEXT-'].Widget
+        install_text_shortcuts(window)
+        widget.bind('<Control-c>', lambda event: copy_selected_help_text(event.widget))
+        widget.bind('<Control-C>', lambda event: copy_selected_help_text(event.widget))
+        while True:
+            event, _ = window.read()
+            if event == 'Копировать':
+                copy_selected_help_text(widget)
+            elif event in (sg.WIN_CLOSED, 'Закрыть'):
+                break
+        window.close()
+
     def _show_window(self, script_name: str | None = None, saved_values: "dict[str, str | dict[str, str]] | None" = None) -> "dict[str, str | dict[str, str]] | None":
         """Внутренний метод для показа окна"""
         layout, title = self._create_layout(script_name=script_name, saved_values=saved_values)
@@ -705,17 +768,7 @@ class ProjectEditorDialog:
             icon=str(icon_path) if icon_path.exists() else None
         )
         
-        # Включаем undo/redo для всех полей Input (включая Наименование)
-        for key in self.window.AllKeysDict:  # type: ignore[attr-defined, union-attr]
-            if isinstance(key, str) and (key.startswith('-VAL_') or key == '-NAME-'):
-                element = self.window[key]  # type: ignore[index, union-attr]
-                if hasattr(element, 'Widget') and hasattr(element.Widget, 'configure'):  # type: ignore[attr-defined]
-                    try:
-                        # Включаем undo для Entry виджетов
-                        _ = element.Widget.configure(undo=True, maxundo=-1)  # type: ignore[attr-defined]
-                        _ = element.Widget.bind('<Control-KeyPress>', self._handle_control_keypress)  # type: ignore[attr-defined]
-                    except:
-                        pass
+        install_text_shortcuts(self.window)
         
         # Восстанавливаем сохраненные значения если есть
         if saved_values:
@@ -747,6 +800,9 @@ class ProjectEditorDialog:
             if event in (sg.WIN_CLOSED, '-CANCEL-'):  # type: ignore[attr-defined]
                 self.window.close()  # type: ignore[attr-defined]
                 return None
+
+            elif event == '-VARIABLE_HELP-':
+                self._show_variable_help(values)
             
             # Изменение скрипта - возвращаем специальный результат для пересоздания окна
             elif event == '-SCRIPT-':
@@ -754,19 +810,7 @@ class ProjectEditorDialog:
                     new_script: str = values['-SCRIPT-']  # type: ignore[index]
                     
                     # Сохраняем текущие значения полей
-                    current_values: "dict[str, str | dict[str, str]]" = {
-                        'name': str(values['-NAME-']),  # type: ignore[index]
-                        'params': {}
-                    }
-                    if values is not None:  # type: ignore[attr-defined]
-                        for key, value in values.items():  # type: ignore[union-attr]
-                            # ВАЖНО: Проверяем, что key - это строка, а не число
-                            if isinstance(key, str) and key.startswith('-VAL_'):
-                                param_name = key[5:]  # Убираем '-VAL_'
-                                if value and not str(value).endswith('(base_1.env)'):
-                                    params_dict = current_values['params']
-                                    if isinstance(params_dict, dict):
-                                        params_dict[param_name] = str(value)
+                    current_values = self._capture_form_values(values)
                     
                     # Обновляем project_data с новым скриптом
                     self.project_data['script'] = new_script
@@ -792,18 +836,7 @@ class ProjectEditorDialog:
             
             elif event == '-VAL_V8_CONVERT_TOOL-':
                 try:
-                    current_values: "dict[str, str | dict[str, str]]" = {
-                        'name': str(values['-NAME-']),  # type: ignore[index]
-                        'params': {}
-                    }
-                    if values is not None:  # type: ignore[attr-defined]
-                        for key, value in values.items():  # type: ignore[union-attr]
-                            if isinstance(key, str) and key.startswith('-VAL_'):
-                                param_name = key[5:]
-                                if value and not str(value).endswith('(base_1.env)'):
-                                    params_dict = current_values['params']
-                                    if isinstance(params_dict, dict):
-                                        params_dict[param_name] = str(value)
+                    current_values = self._capture_form_values(values)
                     
                     selected_tool = None
                     if '-VAL_V8_CONVERT_TOOL-' in self.window.AllKeysDict:  # type: ignore[attr-defined, union-attr]
@@ -863,8 +896,9 @@ class ProjectEditorDialog:
                 
                 _ = self.window[value_key].update(value=new_value, disabled=not is_checked,  # type: ignore[index, attr-defined, call-overload]
                                              background_color=new_bg, text_color=new_text_color)
-                if browse_key in self.window.AllKeysDict:  # type: ignore[attr-defined]
-                    _ = self.window[browse_key].update(disabled=not is_checked)  # type: ignore[index, attr-defined]
+                for key in (browse_key, f'-BROWSE_FILE_{param_name}-', f'-BROWSE_FOLDER_{param_name}-'):
+                    if key in self.window.AllKeysDict:  # type: ignore[attr-defined]
+                        _ = self.window[key].update(disabled=not is_checked)  # type: ignore[index, attr-defined]
             
             # Кнопка помощи "?" - показываем описание параметра
             elif isinstance(event, str) and event.startswith('-HELP_'):
@@ -888,7 +922,15 @@ class ProjectEditorDialog:
             
             # Кнопка выбора пути
             elif isinstance(event, str) and event.startswith('-BROWSE_'):
-                param_name = event[8:-1]  # Убираем '-BROWSE_' и '-'
+                picker_type = None
+                if event.startswith('-BROWSE_FILE_'):
+                    param_name = event[len('-BROWSE_FILE_'):-1]
+                    picker_type = 'path_file'
+                elif event.startswith('-BROWSE_FOLDER_'):
+                    param_name = event[len('-BROWSE_FOLDER_'):-1]
+                    picker_type = 'path_folder'
+                else:
+                    param_name = event[len('-BROWSE_'):-1]
                 value_key = f'-VAL_{param_name}-'
                 
                 # Получаем текущее значение для initial_folder
@@ -914,7 +956,7 @@ class ProjectEditorDialog:
                     script_params = self._get_script_params(current_script_name)  # type: ignore[arg-type]
                     param_info = script_params.get(param_name, {})
                     param_type_value = param_info.get('type', 'text')
-                    param_type: str = str(param_type_value) if param_type_value else 'text'
+                    param_type: str = picker_type or (str(param_type_value) if param_type_value else 'text')
                     
                     # Открываем диалог выбора
                     if param_type == 'path_folder':
