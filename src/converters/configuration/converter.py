@@ -1024,7 +1024,7 @@ class ConfigurationConverter(BaseConverter):
         
         if target_format == "XML":
             output_dir = Path(self.dst_path)
-            self._validate_export_entry(output_dir)
+            self._validate_export_path(output_dir)
             protected_paths = (Path(self.src_path), self.temp_dir)
             if use_ibcmd_for_intermediate_steps:
                 ibcmd_data = self.ibcmd_tool.config_data_directory()
