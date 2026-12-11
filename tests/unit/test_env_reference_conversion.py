@@ -3,6 +3,8 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from core import convert
@@ -92,3 +94,53 @@ def test_unknown_reference_fails_before_converter_and_hides_values(tmp_path, mon
     assert "UNKNOWN" in log
     assert "private" not in log
     assert "oldsecret" not in log
+
+
+@pytest.mark.parametrize('script', ['conf2ib', 'dt2ib', 'ext2ib'])
+@pytest.mark.parametrize('reference', ['/Sserver1c/Demo', 'Srvr=server1c;Ref=Demo;', '/F{db}', 'File={db};'])
+def test_output_preserves_explicit_ib_reference(tmp_path, monkeypatch, script, reference):
+    db = tmp_path / 'base with spaces'
+    db.mkdir()
+    (db / '1cv8.1cd').touch()
+    reference = reference.format(db=db)
+    source = tmp_path / ('source.dt' if script == 'dt2ib' else 'source.cfe' if script == 'ext2ib' else 'source.cf')
+    source.touch()
+    env = tmp_path / 'project.env'
+    env.write_text(f'ScriptName={script}\nV8_SRC_PATH={source}\nV8_DST_PATH=old\nV8_EXT_NAME=Test\nTARGET={reference}\n', encoding='utf-8')
+    original = ConverterRegistry().get_converter(script)
+    seen = []
+
+    class CheckedConverter(original):
+        def convert(self):
+            seen.append(self.dst_path)
+            self._validate_specific()
+            return 0
+
+        def validate(self):
+            self._validate_specific()
+
+    monkeypatch.setattr(ConverterRegistry, 'get_converter', lambda self, name: CheckedConverter)
+    monkeypatch.setattr(CheckedConverter, 'validate_cleanup', lambda self: None)
+    assert convert.run_conversion([str(env)], '%TARGET%') == 0
+    assert seen == [reference]
+
+
+@pytest.mark.parametrize('script', ['conf2ib', 'dt2ib', 'ext2ib'])
+def test_incomplete_output_reference_rejected(tmp_path, script):
+    env = tmp_path / 'project.env'
+    source = tmp_path / ('source.dt' if script == 'dt2ib' else 'source.cfe' if script == 'ext2ib' else 'source.cf')
+    source.touch()
+    env.write_text(f'ScriptName={script}\nV8_SRC_PATH={source}\nV8_EXT_NAME=Test\n', encoding='utf-8')
+    assert convert.run_conversion([str(env)], '/Sserver') == 1
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX absolute path semantics')
+def test_posix_path_is_not_server_reference(tmp_path):
+    from converters.base.ib_utils import is_explicit_ib_reference
+    from converters.configuration.converter import ConfigurationConverter
+    assert not is_explicit_ib_reference('/srv/data')
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2ib', 'V8_SRC_PATH': str(tmp_path / 'source.cf'),
+        'V8_DST_PATH': '/srv/data',
+    }, silent=True)
+    converter._validate_specific()

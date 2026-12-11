@@ -41,3 +41,9 @@ def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
         path = (file_match.group(1) or file_match.group(2) or '').strip()
         return False, "", path
     return False, "", s
+
+
+def is_explicit_ib_reference(value: str) -> bool:
+    """Отличает явную ссылку на ИБ от обычного пути."""
+    is_server, _, file_path = parse_ib_reference(value)
+    return is_server or file_path != value.strip()

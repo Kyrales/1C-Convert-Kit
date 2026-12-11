@@ -38,6 +38,7 @@ from converters.base.converter import Logger, SourceDetector, SourceType, Valida
 from core.conversion_lock import (
     ConversionBusy, check_conversion_cancelled, conversion_lock, has_conversion_lock, run_tool,
 )
+from converters.base.ib_utils import is_explicit_ib_reference
 from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
@@ -357,7 +358,9 @@ def _run_conversion(
         logger.error(str(error))
         return 1
     if output_path:
-        env_vars['V8_DST_PATH'] = os.path.abspath(env_vars['V8_DST_PATH'])
+        ib_mode = env_vars.get('ScriptName', '').lower() in ('conf2ib', 'dt2ib', 'ext2ib')
+        if not (ib_mode and is_explicit_ib_reference(env_vars['V8_DST_PATH'])):
+            env_vars['V8_DST_PATH'] = os.path.abspath(env_vars['V8_DST_PATH'])
     
     # Получаем тип конвертации из ScriptName
     script_name = env_vars.get('ScriptName')

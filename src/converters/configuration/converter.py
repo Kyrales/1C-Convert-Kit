@@ -144,28 +144,16 @@ class ConfigurationConverter(BaseConverter):
                 )
             dst = self.dst_path
             dst_is_server, dst_server, dst_name = parse_ib_reference(dst)
-            dst_looks_server = (
-                dst.lower().startswith('/s') or
-                'srvr=' in dst.lower() or
-                'ref=' in dst.lower()
-            )
-            if dst_looks_server and not (
-                dst_is_server and dst_server and dst_name
-            ):
+            if dst_is_server and not (dst_server and dst_name):
                 raise ValidationError(
                     f"Некорректная серверная ИБ в V8_DST_PATH: {dst}"
                 )
             if dst_is_server:
                 return
-            if dst.startswith('/F'):
-                if not Path(dst[2:]).exists() and Path(dst[2:]).suffix:
-                    raise ValidationError(
-                        f"Неверный путь к файловой ИБ: {dst}"
-                    )
-                return
-            if dst_path_obj.suffix:
+            _, _, file_path = parse_ib_reference(dst)
+            if not Path(file_path).exists() and Path(file_path).suffix:
                 raise ValidationError(
-                    f"V8_DST_PATH для {script_name} должен указывать на каталог ИБ или строку /F... или /S..., получено: {self.dst_path}"
+                    f"Неверный путь к файловой ИБ: {dst}"
                 )
         elif script_name == 'ib2dt':
             if dst_path_obj.suffix.lower() != '.dt':

@@ -119,12 +119,7 @@ class ExtensionConverter(BaseConverter):
                 )
             self._validate_binary_env_flag('V8_IB_UPDATE')
             is_server, server, base = parse_ib_reference(self.dst_path)
-            looks_server = (
-                self.dst_path.lower().startswith('/s')
-                or 'srvr=' in self.dst_path.lower()
-                or 'ref=' in self.dst_path.lower()
-            )
-            if looks_server and not (is_server and server and base):
+            if is_server and not (server and base):
                 raise ValidationError(
                     f"Некорректная серверная ИБ в V8_DST_PATH: {self.dst_path}"
                 )
