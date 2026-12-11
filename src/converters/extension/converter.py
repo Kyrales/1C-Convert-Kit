@@ -692,6 +692,7 @@ class ExtensionConverter(BaseConverter):
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
         
         output_dir = Path(self.dst_path)
+        self._validate_export_entry(output_dir)
         protected_paths = (Path(self.src_path), self.temp_dir)
         if self.base_ib:
             is_server, _, base_path = parse_ib_reference(self.base_ib)

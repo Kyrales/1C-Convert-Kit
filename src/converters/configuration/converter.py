@@ -1023,13 +1023,15 @@ class ConfigurationConverter(BaseConverter):
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
         
         if target_format == "XML":
+            output_dir = Path(self.dst_path)
+            self._validate_export_entry(output_dir)
             protected_paths = (Path(self.src_path), self.temp_dir)
             if use_ibcmd_for_intermediate_steps:
                 ibcmd_data = self.ibcmd_tool.config_data_directory()
                 if ibcmd_data:
                     protected_paths += (Path(ibcmd_data),)
             self._validate_output_cleanup(
-                Path(self.dst_path), 'V8_CONF_CLEAN_DST', protected_paths,
+                output_dir, 'V8_CONF_CLEAN_DST', protected_paths,
             )
 
         try:
@@ -1146,7 +1148,6 @@ class ConfigurationConverter(BaseConverter):
                     self.start_stage("Этап 3/3: Выгрузка конфигурации в XML...")
                 self.report_progress("Выгрузка в XML", 70)
                 
-                output_dir = Path(self.dst_path)
                 self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 output_dir.mkdir(parents=True, exist_ok=True)
                 

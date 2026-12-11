@@ -14,7 +14,7 @@ sys.path.insert(0, str(project_root / 'src'))
 
 from core.convert import load_env_file
 
-def check_details_table_logic():
+def check_details_table_logic(projects_dir: Path = project_root / 'projects'):
     """
     Тестирует логику формирования таблицы деталей:
     1. ScriptName всегда первым
@@ -27,9 +27,6 @@ def check_details_table_logic():
     print("ТЕСТ ЛОГИКИ ТАБЛИЦЫ ДЕТАЛЕЙ ПРОЕКТА")
     print("="*80)
     
-    # Пути к тестовым файлам (файл находится в tests/unit/)
-    project_root = Path(__file__).parent.parent.parent
-    projects_dir = project_root / 'projects'
     base_env_files = list(projects_dir.glob('*.env'))
     
     if not base_env_files:
@@ -255,8 +252,13 @@ def check_param_descriptions():
         print("="*80)
         return True
 
-def test_details_table_logic():
-    assert check_details_table_logic()
+def test_details_table_logic(tmp_path):
+    (tmp_path / 'base.env').write_text('V8_VERSION=8.5.1.1522\nV8_CONF_CLEAN_DST=0\n', encoding='utf-8')
+    project_dir = tmp_path / 'demo'
+    project_dir.mkdir()
+    (project_dir / 'demo.env').write_text('ScriptName=conf2xml\nV8_CONF_CLEAN_DST=1\n', encoding='utf-8')
+
+    assert check_details_table_logic(tmp_path)
 
 
 def test_param_descriptions():

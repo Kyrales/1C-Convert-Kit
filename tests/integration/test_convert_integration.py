@@ -1682,6 +1682,34 @@ class TestConversionIntegration:
         assert str(locked_file) in capsys.readouterr().out
         assert not (dst_dir / 'Configuration.xml').exists()
 
+    @pytest.mark.parametrize('script_name', ['conf2xml', 'ext2xml', 'ext2edt'])
+    @pytest.mark.parametrize('clean', ['0', '1'])
+    def test_export_rejects_link_as_destination(self, tmp_path, script_name, clean, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        source_name = ('ПустаяКонфигурация.cf' if script_name == 'conf2xml'
+                       else 'otusJenkinsExampleEDT.Колонтитулы.cfe')
+        source = fixtures / 'edt_xml' / source_name
+        dst_dir = tmp_path / 'destination'
+        target = tmp_path / 'outside'
+        target.mkdir()
+        marker = target / 'keep.txt'
+        marker.write_text('keep', encoding='utf-8')
+        create_directory_link(dst_dir, target)
+        env_file = tmp_path / 'convert.env'
+        env_file.write_text(
+            f'ScriptName={script_name}\n'
+            f'V8_SRC_PATH="{source}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            f'V8_CONF_CLEAN_DST={clean}\n'
+            f'V8_EXT_CLEAN_DST={clean}\n',
+            encoding='utf-8',
+        )
+
+        assert run_conversion([str(fixtures / 'base_test.env'), str(env_file)]) == 1
+        assert str(dst_dir) in capsys.readouterr().out
+        assert list(target.iterdir()) == [marker]
+
     @pytest.mark.parametrize('base_kind', ['V8_BASE_IB', 'V8_BASE_CONFIG'])
     @pytest.mark.parametrize('destination_inside_base', [False, True])
     def test_ext2xml_refuses_to_clean_base_input(self, tmp_path, base_kind, destination_inside_base, capsys):
