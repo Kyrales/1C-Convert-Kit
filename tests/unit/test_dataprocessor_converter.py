@@ -288,3 +288,83 @@ def test_batch_rejects_duplicate_output_before_conversion(tmp_path, monkeypatch,
     assert calls == []
     assert previous.read_bytes() == b'previous'
     assert list(output.iterdir()) == [previous]
+
+
+def _external_object_batch_case(tmp_path, monkeypatch, script, folder):
+    source = tmp_path / 'source'
+    descriptors = source / folder
+    descriptors.mkdir(parents=True)
+    kind = 'ExternalReport' if script == 'dp2erf' else 'ExternalDataProcessor'
+    extension = '.erf' if kind == 'ExternalReport' else '.epf'
+    good = descriptors / 'Good.xml'
+    good.write_text(f'<MetaDataObject><{kind}><Properties><Name>Good</Name></Properties></{kind}></MetaDataObject>', encoding='utf-8')
+    output = tmp_path / 'output'
+    output.mkdir()
+    (output / 'keep.txt').write_bytes(b'previous-content')
+    (output / ('Good' + extension)).write_bytes(b'previous-object')
+    converter = DataProcessorConverter({'ScriptName': script, 'V8_SRC_PATH': str(source),
+                                        'V8_DST_PATH': str(output)}, silent=True)
+    converter.temp_dir = tmp_path / 'work'
+    converter.temp_dir.mkdir()
+    calls = []
+
+    def prepare():
+        calls.append('prepare')
+        return 'unused'
+
+    def load(**kwargs):
+        calls.append('designer')
+        (kwargs['output_dir'] / ('Good' + extension)).write_bytes(b'fresh-object')
+        return 0
+
+    def import_project(**kwargs):
+        calls.append('edt')
+        target = kwargs['edt_project_path']
+        target.mkdir()
+        (target / '.project').touch()
+        category = target / 'src' / ('ExternalReports' if extension == '.erf' else 'ExternalDataProcessors')
+        category.mkdir(parents=True)
+        (category / 'Good.mdo').touch()
+        return 0
+
+    monkeypatch.setattr(converter, '_prepare_base_ib', prepare)
+    monkeypatch.setattr(converter.v8_tool, 'load_external_processor', load)
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', import_project)
+    return converter, good, output, calls
+
+
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt'])
+@pytest.mark.parametrize('folder', ['', 'ExternalDataProcessors', 'ExternalReports'])
+@pytest.mark.parametrize('broken_name', ['A_Broken.xml', 'Z_Broken.xml'])
+def test_corrupt_xml_stops_entire_batch_before_tools(tmp_path, monkeypatch, script, folder, broken_name):
+    import xml.etree.ElementTree as ET
+
+    converter, good, output, calls = _external_object_batch_case(tmp_path, monkeypatch, script, folder)
+    broken = good.parent / broken_name
+    broken.write_text('<MetaDataObject><ExternalDataProcessor>', encoding='utf-8')
+    previous = {path.name: path.read_bytes() for path in output.iterdir()}
+    with pytest.raises(ValidationError) as caught:
+        converter._do_convert()
+    assert str(broken) in str(caught.value)
+    assert isinstance(caught.value.__cause__, ET.ParseError)
+    assert calls == []
+    assert {path.name: path.read_bytes() for path in output.iterdir()} == previous
+
+
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt'])
+def test_explicit_good_xml_ignores_corrupt_neighbor(tmp_path, monkeypatch, script):
+    converter, good, output, calls = _external_object_batch_case(tmp_path, monkeypatch, script, '')
+    (good.parent / 'Broken.xml').write_text('<broken>', encoding='utf-8')
+    converter.src_path = str(good)
+    assert converter._do_convert() == 0
+    assert calls == (['edt'] if script == 'dp2edt' else ['prepare', 'designer'])
+    assert (output / 'keep.txt').read_bytes() == b'previous-content'
+
+
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt'])
+def test_batch_still_ignores_well_formed_non_object_xml(tmp_path, monkeypatch, script):
+    converter, good, output, calls = _external_object_batch_case(tmp_path, monkeypatch, script, '')
+    (good.parent / 'Auxiliary.xml').write_text('<Auxiliary/>', encoding='utf-8')
+    assert converter._do_convert() == 0
+    assert calls == (['edt'] if script == 'dp2edt' else ['prepare', 'designer'])
+    assert (output / 'keep.txt').read_bytes() == b'previous-content'

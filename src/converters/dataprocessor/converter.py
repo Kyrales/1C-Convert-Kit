@@ -232,8 +232,6 @@ class DataProcessorConverter(BaseConverter):
             try:
                 root = ET.parse(xml_file).getroot()
             except ET.ParseError as error:
-                if not xml_path.is_file():
-                    continue
                 raise ValidationError(f"Некорректный XML: {xml_file}") from error
             objects = [node for node in root if node.tag.rsplit('}', 1)[-1] in ('ExternalDataProcessor', 'ExternalReport')]
             if not objects:
