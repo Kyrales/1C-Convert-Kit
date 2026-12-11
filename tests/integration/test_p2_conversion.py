@@ -197,3 +197,31 @@ def test_conf2edt_repeated_real(tmp_path, small_base_formats, clean):
             sentinel.write_text('keep', encoding='utf-8')
         else:
             assert sentinel.exists() == (clean == '0')
+
+
+@pytest.mark.parametrize('tool', ['designer', 'ibcmd'])
+@pytest.mark.parametrize('script', ['ext2xml', 'ext2edt'])
+def test_cfe_export_server_real(tmp_path, tool, script):
+    from converters.base.ib_utils import parse_ib_reference
+    settings = ROOT / 'projects/base.env'
+    project = ROOT / 'projects/Demo/Демо_cf_в_server_ib_designer/Демо_cf_в_server_ib_designer_conf2ib.env'
+    base = load_env_file(str(settings), silent=True) or {}
+    target = load_env_file(str(project), silent=True) or {}
+    reference = target.get('V8_DST_PATH', '')
+    server, host, name = parse_ib_reference(reference)
+    assert server and host and name, 'Нужна заданная пользователем серверная тестовая ИБ'
+    setup = tmp_path / 'setup.env'
+    setup.write_text('ScriptName=conf2ib\nV8_CONVERT_TOOL=designer\n'
+                     f'V8_SRC_PATH={ROOT / "tests/fixtures/edt_xml/demo_otus_edt.cf"}\n'
+                     f'V8_DST_PATH={reference}\nV8_IB_UPDATE=1\nV8_TEMP={tmp_path / "setup-work"}\n', encoding='utf-8')
+    assert run_conversion([str(settings), str(project), str(setup)]) == 0
+    output = tmp_path / 'output'
+    scenario = tmp_path / 'conversion.env'
+    scenario.write_text(f'ScriptName={script}\nV8_CONVERT_TOOL={tool}\n'
+                        f'V8_SRC_PATH={ROOT / "tests/fixtures/edt_xml/otusJenkinsExampleEDT.Колонтитулы.cfe"}\n'
+                        f'V8_DST_PATH={output}\nV8_BASE_IB={reference}\n'
+                        f'V8_BASE_IB_DB_REF={reference}\nV8_BASE_IB_DB_SERVER={base.get("V8_IB_SERVER", "")}\n'
+                        f'V8_BASE_IB_DB_NAME={target.get("V8_IB_NAME") or base.get("V8_IB_NAME") or name}\n'
+                        f'V8_TEMP={tmp_path / "work"}\n', encoding='utf-8')
+    assert run_conversion([str(settings), str(project), str(scenario)]) == 0
+    assert (output / ('Configuration.xml' if script == 'ext2xml' else '.project')).is_file()

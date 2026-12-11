@@ -392,7 +392,8 @@ def test_publication_cancellation_rolls_back(tmp_path, monkeypatch):
     calls = []
     def cancel():
         calls.append(1)
-        if len(calls) == 3:
+        if len(calls) == 5:
+            assert (output / 'a').read_text() == 'new'
             raise RuntimeError('cancelled')
     from src.converters.base.converter import BaseConverter
     monkeypatch.setattr(sys.modules[BaseConverter.__module__], 'check_conversion_cancelled', cancel)
