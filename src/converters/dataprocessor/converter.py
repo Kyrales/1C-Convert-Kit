@@ -125,6 +125,7 @@ class DataProcessorConverter(BaseConverter):
         return prepare_base_infobase(
             base_ib=self.base_ib,
             base_config=self.base_config,
+            edt_tool=self.edt_tool,
             temp_dir=self.temp_dir,
             v8_tool=self.v8_tool,
             logger=self.logger,

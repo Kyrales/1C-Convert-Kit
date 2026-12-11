@@ -11,12 +11,13 @@ from core.conversion_lock import run_tool
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple, Mapping, TYPE_CHECKING
+import xml.etree.ElementTree as ET
 from uuid import uuid4
 
 if TYPE_CHECKING:
     import subprocess
 
-from .converter import Logger, ToolNotFoundError, ToolExecutionError
+from .converter import Logger, ToolNotFoundError, ToolExecutionError, ValidationError
 from .ib_utils import parse_ib_reference
 
 
@@ -1880,7 +1881,8 @@ def prepare_base_infobase(
     temp_dir: Path,
     v8_tool: V8ToolWrapper,
     logger: Logger,
-    entity_type: str = "обработок/отчетов"
+    entity_type: str = "обработок/отчетов",
+    edt_tool: Optional[EdtToolWrapper] = None,
 ) -> str:
     """
     Подготавливает базовую ИБ для загрузки обработок/отчетов/расширений.
@@ -1922,7 +1924,6 @@ def prepare_base_infobase(
         if not is_server:
             base_ib_path = Path(base if base else base_ib)
             if not base_ib_path.exists():
-                from .converter import ValidationError
                 raise ValidationError(f"Базовая ИБ не найдена: {base_ib}")
         
         return ib_connection
@@ -1931,6 +1932,31 @@ def prepare_base_infobase(
     if base_config:
         logger.info(f"Создание ИБ с конфигурацией: {base_config}")
         
+        config_path = Path(base_config)
+        is_cf = config_path.is_file() and config_path.suffix.lower() == '.cf'
+        if not is_cf:
+            if (config_path / 'DT-INF').is_dir():
+                metadata = config_path / 'src/Configuration/Configuration.mdo'
+                if not metadata.is_file() or 'ConfigurationExtension' in metadata.read_text(encoding='utf-8'):
+                    raise ValidationError(f"Ожидается EDT-проект базовой конфигурации: {config_path}")
+                if edt_tool is None or not edt_tool.is_available():
+                    raise ToolNotFoundError("Для V8_BASE_CONFIG в формате EDT нужен EDTCLI_TOOL")
+                xml_path = temp_dir / 'base_configuration_xml'
+                result = edt_tool.export_to_xml(
+                    project_path=config_path, xml_path=xml_path, workspace_path=temp_dir / 'base_configuration_ws',
+                )
+                if result != 0:
+                    raise ToolExecutionError("Ошибка экспорта базовой конфигурации EDT", temp_dir=temp_dir)
+                config_path = xml_path
+            metadata = config_path / 'Configuration.xml'
+            if not metadata.is_file():
+                raise ValidationError(f"V8_BASE_CONFIG должен содержать CF, XML или EDT конфигурации: {base_config}")
+            root = ET.parse(metadata).getroot()
+            if not any(node.tag.rsplit('}', 1)[-1] == 'Configuration' for node in root.iter()):
+                raise ValidationError(f"Ожидается XML базовой конфигурации: {metadata}")
+            if any(node.tag.rsplit('}', 1)[-1] == 'ConfigurationExtensionPurpose' for node in root.iter()):
+                raise ValidationError(f"Расширение не является базовой конфигурацией: {metadata}")
+
         # Проверяем доступность инструмента
         if not v8_tool.is_available():
             raise ToolNotFoundError(
@@ -1962,18 +1988,25 @@ def prepare_base_infobase(
         logger.info("Загрузка базовой конфигурации...")
         load_log_file = temp_dir / 'load_base_config.log'
         
-        result = v8_tool.load_config_from_files(
-            ib_connection=ib_connection,
-            xml_path=Path(base_config),
-            log_file=load_log_file
-        )
-        
+        if is_cf:
+            result = v8_tool.load_config_from_cf(
+                ib_connection=ib_connection, cf_file=config_path, log_file=load_log_file,
+            )
+        else:
+            result = v8_tool.load_config_from_files(
+                ib_connection=ib_connection, xml_path=config_path, log_file=load_log_file,
+            )
+
         if result != 0:
             raise ToolExecutionError(
                 "Ошибка при загрузке базовой конфигурации",
                 temp_dir=temp_dir
             )
         
+        result = v8_tool.update_database_configuration(ib_connection, temp_dir / 'update_base_config.log')
+        if result != 0:
+            raise ToolExecutionError("Ошибка применения базовой конфигурации", temp_dir=temp_dir)
+
         logger.success("Базовая ИБ создана и конфигурация загружена")
         return ib_connection
     
