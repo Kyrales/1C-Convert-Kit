@@ -370,7 +370,12 @@ class ProjectScanner:
             env_data = load_env_file(str(env_file), silent=True)
             if env_data is None:
                 return "", ""
-            base, _ = load_base_env(PROJECTS_DIR, silent=True)
+            try:
+                base, _ = load_base_env(PROJECTS_DIR, silent=True)
+            except (OSError, ValueError):
+                # Оставляем проект доступным для просмотра диагностики конфликта.
+                base = {}
+                env_data.setdefault('ScriptName', 'Ошибка общих настроек')
             env_data = {**base, **env_data}
             script_name = env_data.get("ScriptName", "")
             dst_path = env_data.get("V8_DST_PATH", "")

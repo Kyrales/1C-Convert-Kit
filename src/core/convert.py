@@ -270,12 +270,20 @@ def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict
         dict: объединенный словарь с переменными окружения
     """
     merged_vars: Dict[str, str] = {}
+    base_root = Path(__file__).resolve().parents[2] / 'projects'
+    base_owners: Dict[str, str] = {}
     
     for env_file in env_files:
         env_vars = load_env_file(env_file, silent=silent)
         if env_vars is None:
             return None
         
+        if Path(env_file).resolve().parent == base_root:
+            for key in env_vars:
+                if key in base_owners:
+                    raise ValueError(f"Параметр {key} повторяется в {base_owners[key]} и {env_file}")
+                base_owners[key] = env_file
+
         # Проверяем на дубли и выводим информацию о переопределении
         for key, value in env_vars.items():
             if key in merged_vars and merged_vars[key] != value:
@@ -361,7 +369,11 @@ def _run_conversion(
     env_files_abs: List[str] = [os.path.abspath(f) for f in env_files]
     
     # Загружаем и объединяем переменные из всех .env файлов
-    env_vars = merge_env_files(env_files_abs)
+    try:
+        env_vars = merge_env_files(env_files_abs)
+    except (OSError, ValueError) as error:
+        logger.warning(str(error))
+        return 1
     if env_vars is None:
         return 1
     
@@ -545,7 +557,7 @@ def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
 
         selected_dir = project_path if project_path.is_dir() else project_path.parent
         if selected_dir.resolve() == projects_dir.resolve():
-            project_env_files = find_env_files(str(project_path))
+            project_env_files = [str(path) for path in base_files]
             all_env_files.clear()
         else:
             project_dir = selected_dir

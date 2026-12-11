@@ -79,11 +79,14 @@ class ProjectEditorDialog:
     
     def _load_base_env(self) -> "dict[str, str]":
         """Загружает параметры из базового .env файла"""
+        self.base_env_error = None
+        self.base_env_sources = {}
         try:
-            values, _ = load_base_env(PROJECTS_DIR, silent=True)
+            values, self.base_env_sources = load_base_env(PROJECTS_DIR, silent=True)
         except (OSError, ValueError) as error:
             sg.popup_error(str(error))
-            raise
+            self.base_env_error = str(error)
+            return {}
         return values
 
     def _get_saved_params(self, saved_values: "dict[str, str | dict[str, str]] | None") -> "dict[str, str]":
@@ -106,7 +109,7 @@ class ProjectEditorDialog:
             for key, value in values.items()
             if isinstance(key, str) and key.startswith('-VAL_') and key.endswith('-')
             and enabled.get(key[5:-1]) == '1'
-            and not str(value).endswith('(base_1.env)')
+
         }
         return {'name': str(values.get('-NAME-', '')), 'params': params, 'enabled': enabled}
     
@@ -470,7 +473,7 @@ class ProjectEditorDialog:
         params_column = []
         
         for param, info, is_enabled in all_params:
-            param_value = saved_params.get(param, project_params.get(param, ''))
+            param_value = saved_params.get(param, project_params.get(param, self.base_env_params.get(param, '') if info['required'] else ''))
             is_required = info['required']
             param_type = info['type']
             
@@ -486,7 +489,7 @@ class ProjectEditorDialog:
                 if param == 'V8_CONVERT_TOOL':
                     display_value = base_value or convert_tool
                 else:
-                    display_value = f"{base_value} (base_1.env)" if base_value else ''
+                    display_value = f"{base_value} ({self.base_env_sources[param].name})" if base_value else ''
             
             # Определяем категорию параметра для маркера
             param_category = self._get_param_category(param, current_script)
@@ -672,6 +675,8 @@ class ProjectEditorDialog:
         current_script: str | None = None
         saved_values: "dict[str, str | dict[str, str]] | None" = None
         
+        if getattr(self, 'base_env_error', None):
+            return None
         try:
             while True:
                 result = self._show_window(script_name=current_script, saved_values=saved_values)
@@ -724,7 +729,7 @@ class ProjectEditorDialog:
                 continue
             name = key[5:-1]
             value = str(form_values.get('-VAL_{}-'.format(name), ''))
-            if value and not value.endswith('(base_1.env)') and value != initial_values.get(name):
+            if value and value != initial_values.get(name):
                 values[name] = value
         return values
 
@@ -890,7 +895,7 @@ class ProjectEditorDialog:
                     if param_name == 'V8_CONVERT_TOOL':
                         new_value = base_value or 'designer'
                     else:
-                        new_value = f"{base_value} (base_1.env)" if base_value else ''
+                        new_value = f"{base_value} ({self.base_env_sources[param_name].name})" if base_value else ''
                 
                 _ = self.window[value_key].update(value=new_value, disabled=not is_checked,  # type: ignore[index, attr-defined, call-overload]
                                              background_color=new_bg, text_color=new_text_color)
@@ -1020,14 +1025,13 @@ class ProjectEditorDialog:
                         
                         if checkbox_key in values and values[checkbox_key]:  # type: ignore[operator]
                             param_value: str = str(values[value_key])  # type: ignore[index]
-                            # Сохраняем только непустые значения и не информационные (без пометки base_1.env)
-                            if param_value and not param_value.endswith('(base_1.env)'):
+                            if param_value:
                                 params[param] = param_value
                     
                     # Проверяем обязательные поля
                     missing_required: "list[str]" = []
                     for param, info in script_params.items():
-                        if info.get('required', False) and param not in params:
+                        if info.get('required', False) and not params.get(param, self.base_env_params.get(param)):
                             missing_required.append(param)
                     
                     if missing_required:

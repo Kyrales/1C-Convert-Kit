@@ -274,7 +274,35 @@ def test_editor_warns_on_base_conflict(tmp_path, monkeypatch):
     messages = []
     monkeypatch.setattr(project_editor.sg, 'popup_error', messages.append)
     editor = project_editor.ProjectEditorDialog.__new__(project_editor.ProjectEditorDialog)
-    with pytest.raises(ValueError):
-        editor._load_base_env()
+    assert editor._load_base_env() == {}
+    assert editor.base_env_error
+    assert editor.show() is None
     assert len(messages) == 1 and 'KEY' in messages[0]
     assert 'secret' not in messages[0]
+
+
+
+def test_selecting_base_file_keeps_all_disjoint_base_settings(tmp_path, monkeypatch):
+    from src.core import convert
+    root = tmp_path / 'projects'
+    root.mkdir()
+    first = root / 'first.env'
+    first.write_text('FIRST=1\n', encoding='utf-8')
+    (root / 'second.env').write_text('SECOND=2\n', encoding='utf-8')
+    monkeypatch.setattr(convert, '__file__', str(tmp_path / 'src/core/convert.py'))
+    seen = []
+    monkeypatch.setattr(convert, 'run_conversion', lambda files, *a, **k: seen.append(convert.merge_env_files(files)) or 0)
+    assert convert._run_project(str(first), None, False) == 0
+    assert seen == [{'FIRST': '1', 'SECOND': '2'}]
+
+
+def test_scanner_keeps_project_visible_on_base_conflict(tmp_path, monkeypatch):
+    from src.gui import project_scanner
+    for name in ('a.env', 'b.env'):
+        (tmp_path / name).write_text('KEY=1\n', encoding='utf-8')
+    project = tmp_path / 'Demo'
+    project.mkdir()
+    env = project / 'Demo.env'
+    env.write_text('V8_SRC_PATH=source\n', encoding='utf-8')
+    monkeypatch.setattr(project_scanner, 'PROJECTS_DIR', tmp_path)
+    assert project_scanner.ProjectScanner._build_project(project, [env], 1) is not None
