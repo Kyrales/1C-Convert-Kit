@@ -2,7 +2,7 @@
 Конвертер для валидации EDT проектов 1С.
 
 Поддерживает валидацию EDT проектов с использованием EDT инструментов
-(ring или 1cedtcli). Принимает на вход только EDT проекты.
+(1cedtcli). Принимает на вход только EDT проекты.
 
 Для конвертации других форматов в EDT используйте соответствующие конвертеры:
 - conf2edt - для конфигураций (CF, XML, IB)
@@ -32,12 +32,12 @@ class ValidationConverter(BaseConverter):
     Конвертер для валидации EDT проектов 1С.
     
     Выполняет валидацию EDT проектов с использованием EDT инструментов
-    (ring или 1cedtcli). Принимает на вход только EDT проекты.
+    (1cedtcli). Принимает на вход только EDT проекты.
     
     Параметры из .env:
         V8_SRC_PATH: Путь к EDT проекту (обязательно)
         V8_DST_PATH: Путь к отчету валидации или каталогу для отчета (обязательно)
-        V8_EDT_VERSION: Версия EDT (обязательна для ring)
+        V8_EDT_VERSION: Версия EDT
         EDTCLI_TOOL: Путь к 1cedtcli.exe (опционально)
     
     Args:
@@ -243,7 +243,7 @@ class ValidationConverter(BaseConverter):
         """
         Выполняет валидацию EDT проекта.
         
-        Использует EDT инструменты (ring или 1cedtcli) для проверки корректности проекта.
+        Использует EDT инструменты (1cedtcli) для проверки корректности проекта.
         
         Returns:
             int: Код возврата (0 - успех, 1 - ошибка)
@@ -279,25 +279,14 @@ class ValidationConverter(BaseConverter):
             self.report_progress("Инструмент найден", 30)
             
             # 5. Формируем команду
-            if tool_type == 'ring':
-                edt_version = self.env_vars.get('V8_EDT_VERSION', '')
-                cmd = [
-                    tool_path,
-                    f'edt@{edt_version}',
-                    'workspace', 'validate',
-                    '--project-list', str(edt_project),
-                    '--workspace-location', str(workspace_path),
-                    '--file', str(current_report)
-                ]
-            else:  # edtcli
-                cmd = [
-                    tool_path,
-                    '-data', str(workspace_path),
-                    '-command', 'validate',
-                    '--project-list', str(edt_project),
-                    '--file', str(current_report)
-                ]
-            
+            cmd = [
+                tool_path,
+                '-data', str(workspace_path),
+                '-command', 'validate',
+                '--project-list', str(edt_project),
+                '--file', str(current_report)
+            ]
+
             # 6. Запускаем валидацию
             self.log_info("Запуск валидации EDT проекта...")
             self.report_progress("Выполнение валидации", 40)

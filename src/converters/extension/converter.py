@@ -244,7 +244,7 @@ class ExtensionConverter(BaseConverter):
         source_path = Path(self.src_path)
         if source_type == SourceType.EDT:
             if not self.edt_tool.is_available():
-                raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден")
+                raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден")
             xml_path = self.temp_dir / 'extension_xml'
             workspace = self.temp_dir / 'edt_ws'
             xml_path.mkdir(parents=True, exist_ok=True)
@@ -354,7 +354,7 @@ class ExtensionConverter(BaseConverter):
         # Проверяем доступность EDT инструмента
         if not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
+                "EDT инструмент (1cedtcli) не найден. " +
                 "Установите EDT или укажите путь в переменной EDT_TOOL"
             )
         

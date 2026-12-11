@@ -202,9 +202,9 @@ stateDiagram-v2
         VAL_REPORT --> VAL_STRUCTURE
         VAL_STRUCTURE : _validate_edt_structure()\nDT-INF + .project + src + metadata
         VAL_STRUCTURE --> VAL_TOOL
-        VAL_TOOL : find EDT tool\nEDTCLI_TOOL -> auto-search 1cedtcli\n-> ring in PATH
+        VAL_TOOL : find EDT tool\nEDTCLI_TOOL -> auto-search 1cedtcli
         VAL_TOOL --> VAL_RUN
-        VAL_RUN : run validate command\n(edtcli or ring)
+        VAL_RUN : run validate command\n(edtcli)
         VAL_RUN --> VAL_PARSE
         VAL_PARSE : parse TSV report\ncount severities + list critical issues
     }

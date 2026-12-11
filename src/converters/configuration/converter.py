@@ -388,7 +388,7 @@ class ConfigurationConverter(BaseConverter):
         # Проверяем доступность EDT инструмента
         if not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
+                "EDT инструмент (1cedtcli) не найден. " +
                 "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
             )
         
@@ -917,7 +917,7 @@ class ConfigurationConverter(BaseConverter):
                 ib_dir = self._get_file_ib_path_from_value(self.src_path)
                 if not self.edt_tool.is_available():
                     raise ToolNotFoundError(
-                        "EDT инструмент (1cedtcli/ring) не найден. " +
+                        "EDT инструмент (1cedtcli) не найден. " +
                         "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
                     )
                 self.start_stage("Этап 1/2: Выгрузка конфигурации из ИБ в XML...")
@@ -1048,7 +1048,7 @@ class ConfigurationConverter(BaseConverter):
 
         if target_format == "EDT" and not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
+                "EDT инструмент (1cedtcli) не найден. " +
                 "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
             )
         

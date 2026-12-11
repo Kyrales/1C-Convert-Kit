@@ -317,7 +317,7 @@ class DataProcessorConverter(BaseConverter):
         # Проверяем доступность EDT инструмента
         if not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
+                "EDT инструмент (1cedtcli) не найден. " +
                 "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
             )
         

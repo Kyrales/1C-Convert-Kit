@@ -1226,7 +1226,7 @@ class TestConversionIntegration:
         
         Этапы:
         - ИБ → XML: 1cv8.exe DESIGNER выгружает XML во временный каталог
-        - XML → EDT: импорт в EDT проект через 1cedtcli/ring, создаётся workspace
+        - XML → EDT: импорт в EDT проект через 1cedtcli, создаётся workspace
         
         Проверяет:
         - В проекте есть .project, DT-INF, src
@@ -1496,7 +1496,7 @@ class TestConversionIntegration:
         
         Этапы:
         - ИБ → XML: выгрузка через IBCMD во временный каталог
-        - XML → EDT: импорт в EDT проект через 1cedtcli/ring, создаётся workspace
+        - XML → EDT: импорт в EDT проект через 1cedtcli, создаётся workspace
         
         Проверяет:
         - В проекте есть .project, DT-INF, src

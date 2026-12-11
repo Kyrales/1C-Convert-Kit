@@ -186,7 +186,7 @@ exit_code = tool.create_infobase_with_config(
 
 ### EdtToolWrapper
 
-Обёртка для работы с 1cedtcli/ring:
+Обёртка для работы с 1cedtcli:
 
 ```python
 from pathlib import Path

@@ -171,7 +171,7 @@ graph TB
     subgraph "1C Tools"
         Designer[1cv8.exe designer]
         IbcmdTool[ibcmd.exe]
-        EdtTool[1cedtcli/ring]
+        EdtTool[1cedtcli]
     end
     
     GUI --> Core

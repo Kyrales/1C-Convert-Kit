@@ -33,7 +33,7 @@
 - общий `BaseConverter` с шаблонным методом `convert()`
 - специализированные конвертеры по типам объектов 1С
 - `ConverterRegistry` как точка маршрутизации по `ScriptName`
-- tool wrappers для работы с `1cv8.exe`, `ibcmd.exe`, `ring`/`1cedtcli`
+- tool wrappers для работы с `1cv8.exe`, `ibcmd.exe`, `1cedtcli`
 - единое логирование на русском языке
 - сохранение временных файлов для отладки при ошибках
 
@@ -118,7 +118,7 @@
 - `FreeSimpleGUI` для GUI
 - `pytest` для тестов
 - `black`, `flake8`, `mypy`, `pylint` как dev tooling
-- внешние 1С-инструменты: `1cv8.exe`, `ibcmd.exe`, `ring` или `1cedtcli`
+- внешние 1С-инструменты: `1cv8.exe`, `ibcmd.exe`, `1cedtcli`
 
 Проект в первую очередь Windows-ориентирован, но часть кода написана кроссплатформенно через `pathlib`.
 

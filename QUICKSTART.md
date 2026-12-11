@@ -32,7 +32,7 @@ V8_VERSION=8.5.1.1522
 # Путь к 1cv8.exe
 V8_TOOL="C:\Program Files\1cv8\8.5.1.1522\bin\1cv8.exe"
 
-# Путь к EDT (1cedtcli или ring)
+# Путь к EDT (1cedtcli)
 EDTCLI_TOOL="C:\Program Files\1C\1CE\components\1c-edt-2025.2.3\1cedtcli.exe"
 ```
 

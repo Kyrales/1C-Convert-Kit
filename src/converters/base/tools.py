@@ -22,7 +22,7 @@ from .ib_utils import parse_ib_reference
 
 
 def find_edt_tool(env_vars: Mapping[str, str]) -> Optional[Tuple[str, Path]]:
-    """Общий поиск EDT CLI и резервного ring указанной версии."""
+    """Общий поиск EDT CLI указанной версии."""
     explicit = env_vars.get('EDTCLI_TOOL', '').strip().strip('"')
     if explicit and Path(explicit).is_file():
         return 'edtcli', Path(explicit)
@@ -47,14 +47,6 @@ def find_edt_tool(env_vars: Mapping[str, str]) -> Optional[Tuple[str, Path]]:
         old = root / '1cv8' / version / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
         if old.is_file():
             return 'edtcli', old
-    for entry in os.environ.get('PATH', '').split(os.pathsep):
-        if not entry:
-            continue
-        tool = Path(entry.strip('"')) / ('ring.bat' if os.name == 'nt' else 'ring')
-        if tool.is_file():
-            if not version:
-                raise ToolNotFoundError('Для запуска ring укажите V8_EDT_VERSION')
-            return 'ring', tool
     return None
 
 
@@ -1679,23 +1671,13 @@ class IbcmdToolWrapper(ToolWrapper):
 
 class EdtToolWrapper(ToolWrapper):
     """
-    Обертка для работы с EDT инструментами (ring / edtcli).
+    Обертка для работы с EDT инструментами (1cedtcli).
     
     Предоставляет методы для экспорта EDT проектов в XML.
     """
     
-    use_ring: bool
-    use_edtcli: bool
-    
-    def __init__(self, env_vars: Dict[str, str], logger: Logger):
-        self.use_ring = False
-        self.use_edtcli = False
-        super().__init__(env_vars, logger)
-    
     def find_tool(self) -> Optional[Path]:
         selected = find_edt_tool(self.env_vars)
-        self.use_edtcli = bool(selected and selected[0] == 'edtcli')
-        self.use_ring = bool(selected and selected[0] == 'ring')
         return selected[1] if selected else None
 
     def execute(self, *args: str, **kwargs: str) -> subprocess.CompletedProcess[str]:
@@ -1710,7 +1692,7 @@ class EdtToolWrapper(ToolWrapper):
             CompletedProcess[str]: Результат выполнения команды
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         # Реализация будет добавлена позже
         raise NotImplementedError("Метод execute будет реализован в следующих задачах")
@@ -1737,7 +1719,7 @@ class EdtToolWrapper(ToolWrapper):
             ToolExecutionError: Если выполнение завершилось с ошибкой
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         self.logger.info(f"Экспорт EDT проекта в XML...")
         
@@ -1745,30 +1727,16 @@ class EdtToolWrapper(ToolWrapper):
         xml_output.mkdir(parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
         
-        if self.use_edtcli:
-            # Используем edtcli
-            # Команда: 1cedtcli.exe -data <workspace> -command export --project <project> --configuration-files <xml>
-            cmd = [
-                str(self.tool_path),
-                '-data', str(workspace),
-                '-command', 'export',
-                '--project', str(edt_project),
-                '--configuration-files', str(xml_output)
-            ]
-        elif self.use_ring:
-            # Используем ring
-            # Команда: ring.bat edt@<version> workspace export --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '')
-            cmd = [
-                str(self.tool_path),
-                f'edt@{edt_version}',
-                'workspace', 'export',
-                '--project', str(edt_project),
-                '--configuration-files', str(xml_output),
-                '--workspace-location', str(workspace)
-            ]
-        else:
-            raise ToolNotFoundError("EDT инструмент не определен")
+        # Используем edtcli
+        # Команда: 1cedtcli.exe -data <workspace> -command export --project <project> --configuration-files <xml>
+        cmd = [
+            str(self.tool_path),
+            '-data', str(workspace),
+            '-command', 'export',
+            '--project', str(edt_project),
+            '--configuration-files', str(xml_output)
+        ]
+
         
         # Выводим команду в режиме отладки
 
@@ -1784,7 +1752,6 @@ class EdtToolWrapper(ToolWrapper):
                 text=True,
                 encoding='cp1251',
                 errors='replace',
-                shell=self.use_ring  # ring.bat требует shell=True на Windows
             )
             
             if result.returncode != 0:
@@ -1837,7 +1804,7 @@ class EdtToolWrapper(ToolWrapper):
             ToolExecutionError: Если выполнение завершилось с ошибкой
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         self.logger.info(f"Импорт {entity_type} в EDT проект...")
         
@@ -1845,30 +1812,16 @@ class EdtToolWrapper(ToolWrapper):
         workspace_path.mkdir(parents=True, exist_ok=True)
         
         # Формируем команду в зависимости от инструмента
-        if self.use_edtcli:
-            # Используем edtcli
-            # Команда: 1cedtcli.exe -data <workspace> -command import --project <project> --configuration-files <xml>
-            cmd = [
-                str(self.tool_path),
-                '-data', str(workspace_path),
-                '-command', 'import',
-                '--project', str(edt_project_path),
-                '--configuration-files', str(xml_source_path)
-            ]
-        elif self.use_ring:
-            # Используем ring
-            # Команда: ring.bat edt@<version> workspace import --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '')
-            cmd = [
-                str(self.tool_path),
-                f'edt@{edt_version}',
-                'workspace', 'import',
-                '--project', str(edt_project_path),
-                '--configuration-files', str(xml_source_path),
-                '--workspace-location', str(workspace_path)
-            ]
-        else:
-            raise ToolNotFoundError("EDT инструмент не определен")
+        # Используем edtcli
+        # Команда: 1cedtcli.exe -data <workspace> -command import --project <project> --configuration-files <xml>
+        cmd = [
+            str(self.tool_path),
+            '-data', str(workspace_path),
+            '-command', 'import',
+            '--project', str(edt_project_path),
+            '--configuration-files', str(xml_source_path)
+        ]
+
         
         if platform_version:
             cmd.extend(['--version', platform_version])
@@ -1883,7 +1836,6 @@ class EdtToolWrapper(ToolWrapper):
                 text=True,
                 encoding='cp1251',
                 errors='replace',
-                shell=self.use_ring  # ring.bat требует shell=True на Windows
             )
             
             if result.returncode != 0:

@@ -118,7 +118,7 @@ def import_configuration_files_to_edt_project(
     """
     Импортирует XML файлы в EDT проект.
     
-    - Поддержка edtcli и ring
+    - Поддержка edtcli
     - Автоматическое создание workspace
     - Проверка создания .project файла
     - Параметризация через entity_type для разных сообщений
