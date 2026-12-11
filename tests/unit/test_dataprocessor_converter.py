@@ -259,8 +259,10 @@ def test_dp2edt_keeps_same_name_in_different_categories(tmp_path, monkeypatch):
     converter.temp_dir = tmp_path
     def importer(**kwargs):
         xml = kwargs['xml_source_path']
-        assert (xml / 'ExternalDataProcessors/Shared.xml').is_file()
-        assert (xml / 'ExternalReports/Shared.xml').is_file()
+        descriptors = sorted(xml.glob('*.xml'))
+        assert len(descriptors) == 2
+        assert any('<ExternalDataProcessor>' in path.read_text() for path in descriptors)
+        assert any('<ExternalReport>' in path.read_text() for path in descriptors)
         project = kwargs['edt_project_path']
         project.mkdir()
         (project / '.project').touch()
@@ -368,3 +370,96 @@ def test_batch_still_ignores_well_formed_non_object_xml(tmp_path, monkeypatch, s
     assert converter._do_convert() == 0
     assert calls == (['edt'] if script == 'dp2edt' else ['prepare', 'designer'])
     assert (output / 'keep.txt').read_bytes() == b'previous-content'
+
+
+def _cleanup_case(tmp_path, monkeypatch, script, flag):
+    converter, good, output, calls = _external_object_batch_case(tmp_path, monkeypatch, script, '')
+    converter.env_vars['V8_DP_CLEAN_DST'] = flag
+    if script == 'dp2xml':
+        binary = good.with_suffix('.epf')
+        binary.write_bytes(b'processor')
+        converter.src_path = str(binary)
+        def dump(**kwargs):
+            calls.append('dump')
+            kwargs['output_xml'].write_bytes(good.read_bytes())
+            return 0
+        monkeypatch.setattr(converter.v8_tool, 'dump_external_processor', dump)
+    return converter, good, output, calls
+
+
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2xml', 'dp2edt'])
+@pytest.mark.parametrize('flag', ['0', '1', ' 0 ', ' 1 '])
+def test_dp_cleanup_all_modes(tmp_path, monkeypatch, script, flag):
+    converter, _, output, _ = _cleanup_case(tmp_path, monkeypatch, script, flag)
+    assert converter._do_convert() == 0
+    assert (output / 'keep.txt').exists() == (flag.strip() == '0')
+    assert not (output / '1cv8').exists()
+    expected = '.project' if script == 'dp2edt' else ('Good.xml' if script == 'dp2xml' else 'Good' + ('.erf' if script == 'dp2erf' else '.epf'))
+    assert (output / expected).is_file()
+
+
+@pytest.mark.parametrize('flag', ['', 'yes', '2'])
+def test_dp_invalid_cleanup_before_tools(tmp_path, monkeypatch, flag):
+    converter, _, output, calls = _cleanup_case(tmp_path, monkeypatch, 'dp2epf', flag)
+    with pytest.raises(ValidationError, match='V8_DP_CLEAN_DST'):
+        converter._do_convert()
+    assert calls == []
+    assert (output / 'keep.txt').read_bytes() == b'previous-content'
+
+
+@pytest.mark.parametrize('flag', ['0', '1'])
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf'])
+def test_dp_second_failure_preserves_entire_destination(tmp_path, monkeypatch, flag, script):
+    converter, good, output, _ = _cleanup_case(tmp_path, monkeypatch, script, flag)
+    good.with_name('Second.xml').write_text(good.read_text().replace('Good', 'Second'))
+    previous = {p.name: p.read_bytes() for p in output.iterdir()}
+    def load(**kwargs):
+        if kwargs['xml_file'].stem == 'Second':
+            return 1
+        (kwargs['output_dir'] / ('Good' + ('.erf' if script == 'dp2erf' else '.epf'))).write_bytes(b'new')
+        return 0
+    monkeypatch.setattr(converter.v8_tool, 'load_external_processor', load)
+    with pytest.raises(Exception, match='Second'):
+        converter._do_convert()
+    assert {p.name: p.read_bytes() for p in output.iterdir()} == previous
+
+
+@pytest.mark.parametrize('key', ['V8_BASE_IB', 'V8_BASE_CONFIG', 'V8_SRC_PATH'])
+def test_dp_cleanup_preflight_protects_inputs(tmp_path, monkeypatch, key):
+    converter, _, output, calls = _cleanup_case(tmp_path, monkeypatch, 'dp2epf', ' 1 ')
+    protected = output / 'protected'
+    protected.mkdir()
+    (protected / 'input').write_bytes(b'original')
+    converter.env_vars[key] = str(protected)
+    if key == 'V8_SRC_PATH':
+        converter.src_path = str(protected)
+    else:
+        setattr(converter, 'base_ib' if key == 'V8_BASE_IB' else 'base_config', str(protected))
+    with pytest.raises(ValidationError):
+        converter.validate_cleanup()
+    assert calls == []
+    assert (protected / 'input').read_bytes() == b'original'
+
+
+def test_dp2edt_same_binary_name_in_two_categories(tmp_path, monkeypatch):
+    converter, good, output, _ = _cleanup_case(tmp_path, monkeypatch, 'dp2edt', '1')
+    good.unlink()
+    (good.parent / 'Shared.epf').touch()
+    (good.parent / 'Shared.erf').touch()
+    def dump(**kwargs):
+        kind = 'ExternalReport' if kwargs['source_file'].suffix == '.erf' else 'ExternalDataProcessor'
+        kwargs['output_xml'].write_text(f'<MetaDataObject><{kind}><Properties><Name>Shared</Name></Properties></{kind}></MetaDataObject>')
+        return 0
+    def edt(**kwargs):
+        target = kwargs['edt_project_path']
+        target.mkdir()
+        (target / '.project').touch()
+        for folder in ('ExternalDataProcessors', 'ExternalReports'):
+            path = target / 'src' / folder
+            path.mkdir(parents=True)
+            (path / 'Shared.mdo').touch()
+        return 0
+    monkeypatch.setattr(converter.v8_tool, 'dump_external_processor', dump)
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', edt)
+    assert converter._do_convert() == 0
+    assert len(list((output / 'src').rglob('Shared.mdo'))) == 2

@@ -67,7 +67,5 @@ tests/fixtures/bin/*
 tests/fixtures/output/*
 !tests/fixtures/output/.gitkeep
 
-pyrightconfig.json
-
 # Спецификации
 docs/superpowers/

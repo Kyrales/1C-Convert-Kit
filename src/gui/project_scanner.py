@@ -205,10 +205,14 @@ class ProjectScanner:
                 raise ValueError(f"В папке назначения уже есть элемент '{source_resolved.name}'")
 
     @staticmethod
+    def is_service_name(name: str) -> bool:
+        """Служебные каталоги не показываются в дереве проектов."""
+        return name.startswith(('.', '__', '~'))
+
+    @staticmethod
     def should_skip_dir(path: Path) -> bool:
         """Проверяет, нужно ли пропустить каталог."""
-        name = path.name
-        return name.startswith(".") or name.startswith("__") or name.startswith("~")
+        return ProjectScanner.is_service_name(path.name)
 
     @staticmethod
     def compute_depth(path: Path) -> int:

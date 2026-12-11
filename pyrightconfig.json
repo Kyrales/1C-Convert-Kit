@@ -1,0 +1,26 @@
+{
+  "include": [
+    "src",
+    "tests"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "temp",
+    "build",
+    "logs"
+  ],
+  "reportMissingImports": "warning",
+  "reportImplicitRelativeImport": "none",
+  "reportIncompatibleMethodOverride": "none",
+  "reportImplicitOverride": "none",
+  "reportUnannotatedClassAttribute": "none",
+  "reportOptionalMemberAccess": "none",
+  "reportUnknownParameterType": "none",
+  "reportUnknownArgumentType": "none",
+  "reportUnknownMemberType": "none",
+  "reportUnknownVariableType": "none",
+  "reportMissingTypeStubs": "none",
+  "pythonVersion": "3.10"
+}

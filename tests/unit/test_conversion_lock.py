@@ -9,6 +9,14 @@ import pytest
 from src.core.conversion_lock import ConversionBusy, conversion_lock, run_tool
 
 
+def test_repeated_tools_in_same_lease():
+    with conversion_lock():
+        for _ in range(3):
+            result = run_tool([sys.executable, '-c', 'print("tool")'], capture_output=True)
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip() == b'tool'
+
+
 def test_second_conversion_is_rejected(tmp_path):
     with conversion_lock():
         script = "from src.core.conversion_lock import conversion_lock; " \

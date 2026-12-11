@@ -236,7 +236,7 @@ def test_existing_variable_reference_updates_global_not_shadowing_local():
         interpreter.eval('rename change_value {}')
 
 
-def test_repeated_path_popup_lifecycle_preserves_parent_field(popup_watchdog):
+def test_repeated_path_popup_lifecycle_preserves_parent_field(popup_watchdog, monkeypatch):
     import tkinter as tk
 
     parent = sg.Window('parent', [[sg.Input('parent', key='-PARENT-')]], finalize=True)
@@ -265,9 +265,21 @@ def test_repeated_path_popup_lifecycle_preserves_parent_field(popup_watchdog):
                                   if isinstance(widget, tk.Button) and widget.cget('text') == 'Ok')
                     button.invoke()
 
-            parent.TKroot.after(50, edit_and_close)
+            original_read = sg.Window.read
+            scheduled = []
+            def read_popup(window, *args, **kwargs):
+                # Finalize may process timers before popup_get_file enters its
+                # actual read loop. An early Ok can be lost on slower Tk builds.
+                if window.Title == 'Choose' and not args and not kwargs and not scheduled:
+                    scheduled.append(True)
+                    if window.TKroot is None:
+                        window.finalize()
+                    window.TKroot.after(50, edit_and_close)
+                return original_read(window, *args, **kwargs)
+            monkeypatch.setattr(sg.Window, 'read', read_popup)
             with popup_watchdog(parent):
                 assert getattr(sg, picker)('Choose', default_path=initial) == initial
+            monkeypatch.setattr(sg.Window, 'read', original_read)
         assert results == ['path-0', 'path-1', 'path-2']
         entry = parent['-PARENT-'].Widget
         entry.tk.call('::tk::EntryInsert', str(entry), '-edit')

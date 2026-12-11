@@ -113,8 +113,13 @@ def run_tool(command, *, respect_cancel=True, **kwargs):
     shell = kwargs.pop("shell", False)
     timeout = kwargs.pop("timeout", None)
     deadline = None if timeout is None else time.monotonic() + timeout
+    # Windows venv launchers can keep a private job alive between calls.
+    # The lease shim needs only stdlib; run it with the base interpreter.
+    interpreter = sys.executable
+    if os.name == 'nt' and not getattr(sys, 'frozen', False):
+        interpreter = getattr(sys, '_base_executable', None) or interpreter
     argv = [
-        sys.executable, str(Path(__file__).resolve()), str(lease),
+        interpreter, str(Path(__file__).resolve()), str(lease),
         str(int(shell)), *map(str, command),
     ]
     if os.name == "nt":

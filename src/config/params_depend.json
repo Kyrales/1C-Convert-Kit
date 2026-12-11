@@ -37,6 +37,10 @@
       "V8_DP_CLEAN_DST"
     ],
     "dp2epf": [
+      "V8_DP_CLEAN_DST"
+    ],
+    "dp2erf": [
+      "V8_DP_CLEAN_DST"
     ],
     "ext2xml": [
       "V8_EXT_CLEAN_DST"
