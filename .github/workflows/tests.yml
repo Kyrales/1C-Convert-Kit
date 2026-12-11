@@ -11,6 +11,9 @@ jobs:
   unit-tests:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Use the same encoding for Python and its child processes on every runner.
+      PYTHONUTF8: '1'
     strategy:
       fail-fast: false
       matrix:
