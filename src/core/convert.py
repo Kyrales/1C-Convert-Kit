@@ -34,8 +34,10 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 # Импортируем Logger из базового конвертера
-from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
-from core.conversion_lock import ConversionBusy, conversion_lock, has_conversion_lock
+from converters.base.converter import Logger, SourceDetector, SourceType, ValidationError  # type: ignore
+from core.conversion_lock import (
+    ConversionBusy, check_conversion_cancelled, conversion_lock, has_conversion_lock, run_tool,
+)
 from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
@@ -64,9 +66,9 @@ def source_git_branch(src_path: str, branch: str, dst_path: str):
         git_dir = parent
 
     def git(*args: str) -> str:
-        result = subprocess.run(
+        result = run_tool(
             ['git', '-C', str(git_dir), *args], capture_output=True,
-            text=True, encoding='utf-8', errors='replace',
+            text=True, encoding='utf-8', errors='replace', respect_cancel=False,
         )
         if result.returncode:
             details = result.stderr.strip() or result.stdout.strip()
@@ -113,16 +115,18 @@ def source_git_branch(src_path: str, branch: str, dst_path: str):
             destination_inside_repo = True
             if not destination_is_ignored():
                 raise RuntimeError(f'Путь назначения внутри Git-репозитория не игнорируется Git: {dst_path}')
-    if switched:
-        if remote_tracking:
-            git('switch', '--detach', switch_target)
-            logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
-        else:
-            git('switch', '--', switch_target)
-            logger.info(f'Git: переключено на ветку {branch} ({repo})')
-    else:
-        logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+    check_conversion_cancelled()
     try:
+        if switched:
+            if remote_tracking:
+                git('switch', '--detach', switch_target)
+                logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
+            else:
+                git('switch', '--', switch_target)
+                logger.info(f'Git: переключено на ветку {branch} ({repo})')
+        else:
+            logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+        check_conversion_cancelled()
         if destination_inside_repo and not destination_is_ignored():
             raise RuntimeError(f'Путь назначения в целевой ветке не игнорируется Git: {dst_path}')
         if SourceDetector.detect(src_path) not in (SourceType.XML, SourceType.EDT):
@@ -296,7 +300,7 @@ def validate_project_cleanup(env_vars: Dict[str, str], base_dir: Path) -> None:
             values[key] = str(base_dir / path)
     converter_class = ConverterRegistry().get_converter(values.get('ScriptName', ''))
     if converter_class:
-        converter_class(values, silent=True).validate_cleanup()
+        converter_class(values, silent=True).validate_cleanup(working_directory=base_dir)
 
 
 def run_conversion(
@@ -392,6 +396,7 @@ def _run_conversion(
     
     # Создаем и запускаем конвертер
     try:
+        check_conversion_cancelled()
         converter = converter_class(env_vars, silent=False, debug=debug)
         validate_cleanup = getattr(converter, 'validate_cleanup', None)
         if validate_cleanup:
@@ -420,6 +425,9 @@ def _run_conversion(
         
         return exit_code
         
+    except ValidationError as error:
+        logger.warning(str(error))
+        return 1
     except Exception as e:
         logger.error(f"Ошибка при выполнении конвертации: {e}")
         import traceback

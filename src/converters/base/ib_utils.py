@@ -22,7 +22,7 @@ def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
         base = (parts[1] if len(parts) > 1 else '').strip('\\/ ')
         return True, server, base
     if sl.startswith('/f'):
-        path = s[2:].lstrip('\\/')
+        path = s[2:].strip().strip('"')
         return False, "", path
     if 'file=' in sl:
         m = re.search(r'(?i)file\s*=\s*"?([^";]+)"?', s)

@@ -25,19 +25,19 @@ from .utils import format_duration
 class ConversionRunner:
     """Запуск конвертации проектов"""
     
-    def __init__(self, window: object) -> None:
+    def __init__(self, window: object, *, debug: bool = False) -> None:
         self.window = window
+        self.debug = debug
         self._stop = threading.Event()
         self.current_process: subprocess.Popen | None = None
 
     def run_conversions(self, projects: list[ProjectDict]) -> None:
         started = time.monotonic()
-        debug = bool(self.window['-DEBUG-'].get())
         payload = [{
             'name': project['name'],
             'path': project.get('path') or os.path.dirname(project['env_path']),
             'output': project['custom_dst_path'] or None,
-            'debug': debug,
+            'debug': self.debug,
         } for project in projects]
         process = None
         try:

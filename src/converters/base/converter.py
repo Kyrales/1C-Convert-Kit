@@ -23,6 +23,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from utils.time_utils import format_duration  # type: ignore
+from core.conversion_lock import check_conversion_cancelled
 from .ib_utils import parse_ib_reference
 
 
@@ -197,12 +198,12 @@ class SourceDetector:
             return SourceType.FILE_IB
         
         # Проверка на серверную ИБ
-        is_server, _, _ = parse_ib_reference(path)
+        is_server, _, file_path = parse_ib_reference(path)
         if is_server:
             return SourceType.SERVER_IB
         
         # Проверка на файловую ИБ (формат /Fpath)
-        if path.startswith('/F'):
+        if path.strip().lower().startswith('/f') or (file_path and file_path != path.strip()):
             return SourceType.FILE_IB
         
         # Проверка на .cf файл
@@ -572,6 +573,7 @@ class BaseConverter(ABC):
             int: Код возврата (0 - успех, 1 - ошибка)
         """
         try:
+            check_conversion_cancelled()
             self.logger.info("Начало конвертации...")
             self.validate_cleanup()
             
@@ -696,10 +698,19 @@ class BaseConverter(ABC):
         paths += (Path(self.env_vars.get('V8_TEMP', os.path.join(tempfile.gettempdir(), '1c'))),)
         return paths + ((self.temp_dir,) if self.temp_dir is not None else ())
 
-    def validate_cleanup(self) -> None:
+    def validate_cleanup(self, *, working_directory: Optional[Path] = None) -> None:
         flag = self.cleanup_flag(self.detect_source_type())
         if flag and self.env_vars.get(flag) == '1':
-            self._validate_output_cleanup(Path(self.dst_path), flag, self.cleanup_paths())
+            self._check_cleanup(Path(self.dst_path), flag, working_directory or Path.cwd())
+
+    def _check_cleanup(self, path: Path, flag: str, working_directory: Path) -> None:
+        self._validate_output_cleanup(path, flag, self.cleanup_paths())
+        destination = path.resolve()
+        cwd = working_directory.resolve()
+        if destination == cwd or destination in cwd.parents:
+            raise ValidationError(
+                f"Нельзя очистить каталог назначения ({flag}=1): {path} содержит рабочий каталог {cwd}"
+            )
 
     def _validate_output_cleanup(
         self, path: Path, flag_name: str, protected_paths: Tuple[Path, ...]
@@ -711,7 +722,7 @@ class BaseConverter(ABC):
         if destination == destination.parent:
             raise ValidationError(f"Очистка корневого каталога запрещена ({flag_name}=1): {path}")
         for protected in protected_paths:
-            absolute = Path(os.path.abspath(protected))
+            absolute = protected.absolute()
             if absolute.resolve() in destination.parents:
                 raise ValidationError(
                     f"Нельзя очистить каталог назначения ({flag_name}=1): "
@@ -732,7 +743,7 @@ class BaseConverter(ABC):
             return
         if (
             stat.S_ISLNK(entry.st_mode)
-            or getattr(entry, 'st_reparse_tag', None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+            or getattr(entry, 'st_reparse_tag', None) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)
             or (stat.S_ISREG(entry.st_mode) and entry.st_nlink > 1)
         ):
             raise ValidationError(f"Нельзя записать результат по ссылке: {path}")
@@ -763,10 +774,12 @@ class BaseConverter(ABC):
         """
         if self.env_vars.get(env_key, '0') != '1':
             return
-        self.validate_cleanup()
+        check_conversion_cancelled()
+        self._check_cleanup(path, env_key, Path.cwd())
         self.logger.info(f"Очистка каталога назначения ({flag_name}=1): {path}")
         if path.exists():
             for child in path.iterdir():
+                check_conversion_cancelled()
                 try:
                     if child.is_file() or child.is_symlink():
                         _ = child.unlink()

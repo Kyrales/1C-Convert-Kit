@@ -1059,8 +1059,11 @@ class IbcmdToolWrapper(ToolWrapper):
                 ib_server = self.env_vars.get('V8_IB_SERVER') or host
                 ib_name = self.env_vars.get('V8_IB_NAME') or name
             if not ib_server or not ib_name:
+                missing = ', '.join(
+                    key for key, value in (('V8_IB_SERVER', ib_server), ('V8_IB_NAME', ib_name)) if not value
+                )
                 raise ToolExecutionError(
-                    "Не заданы сервер и имя базы данных для ibcmd"
+                    f"Не заданы параметры серверной ИБ для ibcmd: {missing}"
                 )
             args.extend([
                 f"--dbms={self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')}",

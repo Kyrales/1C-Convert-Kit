@@ -177,3 +177,48 @@ def test_ibcmd_export_uses_selected_file_database(tmp_path, monkeypatch):
     assert wrapper.export_config_to_files(db, tmp_path / 'xml') == 0
     assert f'--db-path={db}' in commands[0]
     assert not any(arg.startswith('--db-server=') for arg in commands[0])
+
+def test_conf2xml_preserves_file_connection_and_rejects_working_directory(tmp_path, monkeypatch):
+    from src.converters.base.converter import SourceType
+
+    project = tmp_path / 'project'
+    project.mkdir()
+    marker = project / 'keep'
+    marker.touch()
+    db = tmp_path / 'database'
+    db.mkdir()
+    monkeypatch.chdir(project)
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2xml', 'V8_SRC_PATH': f'File="{db}";',
+        'V8_DST_PATH': '.', 'V8_CONF_CLEAN_DST': '1',
+        'V8_TEMP': str(tmp_path / 'temp'),
+    }, silent=True)
+
+    assert converter.detect_source_type() == SourceType.FILE_IB
+    assert converter.convert() == 1
+    assert marker.exists()
+    assert not (tmp_path / 'temp').exists()
+
+
+def test_ibcmd_server_save_preserves_selected_reference_and_db_override(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from src.converters.base.tools import IbcmdToolWrapper
+
+    converter = ConfigurationConverter({'V8_IB_SERVER': 'sql-host'}, silent=True)
+    wrapper = IbcmdToolWrapper(converter.env_vars, converter.logger)
+    wrapper.tool_path = tmp_path / 'ibcmd.exe'
+    wrapper.tool_path.touch()
+    output = tmp_path / 'module.cfe'
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        output.touch()
+        return CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('src.converters.base.tools.subprocess.run', run)
+    assert wrapper.save_config(Path('.'), output, 'Module', server_reference='Srvr=cluster;Ref=target;') == 0
+    assert '--db-server=sql-host' in commands[0]
+    assert '--db-name=target' in commands[0]
+    assert commands[0][-2:] == ['--extension', 'Module']
+    assert not any(arg.startswith('--db-path=') for arg in commands[0])

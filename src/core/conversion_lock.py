@@ -3,6 +3,7 @@
 import contextvars
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -21,6 +22,12 @@ _active = contextvars.ContextVar("conversion_lease", default=None)
 
 def has_conversion_lock():
     return _active.get() is not None
+
+
+def check_conversion_cancelled():
+    active = _active.get()
+    if active is not None and active[1] is not None and active[1].is_set():
+        raise RuntimeError("Конвертация остановлена")
 
 
 def _windows_jobs():
@@ -63,12 +70,20 @@ def conversion_lock(cancelled=None):
         import fcntl
 
         path = "/tmp/1c-convert-kit-conversion.lock"
-        flags = os.O_RDONLY | os.O_NOFOLLOW
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         try:
             handle = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
             handle = os.open(path, flags)
+        else:
+            try:
+                os.fchmod(handle, 0o644)
+            except BaseException:
+                os.close(handle)
+                raise
         try:
+            if not stat.S_ISREG(os.fstat(handle).st_mode):
+                raise OSError("Путь блокировки конвертации занят специальным файлом")
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(handle)
@@ -85,20 +100,22 @@ def conversion_lock(cancelled=None):
         release(handle)
 
 
-def run_tool(command, **kwargs):
+def run_tool(command, *, respect_cancel=True, **kwargs):
     active = _active.get()
     if active is None:
         return subprocess.run(command, **kwargs)
 
     lease, cancelled = active
-    if cancelled is not None and cancelled.is_set():
-        raise RuntimeError("Конвертация остановлена")
+    if respect_cancel:
+        check_conversion_cancelled()
+    else:
+        cancelled = None
     shell = kwargs.pop("shell", False)
     timeout = kwargs.pop("timeout", None)
-    deadline = None if timeout is None or os.name == "nt" else time.monotonic() + timeout
+    deadline = None if timeout is None else time.monotonic() + timeout
     argv = [
         sys.executable, str(Path(__file__).resolve()), str(lease),
-        str(int(shell)), str(timeout) if timeout is not None else "", *map(str, command),
+        str(int(shell)), *map(str, command),
     ]
     if os.name == "nt":
         # The inheritable flag is needed only during CreateProcess.
@@ -125,11 +142,15 @@ def run_tool(command, **kwargs):
                     raise RuntimeError("Конвертация остановлена")
                 if deadline is not None and time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(command, timeout)
-    except (KeyboardInterrupt, RuntimeError, subprocess.TimeoutExpired):
+    except KeyboardInterrupt:
+        if respect_cancel:
+            _stop_tool_tree(process, lease)
+        else:
+            process.communicate()
+        raise
+    except (RuntimeError, subprocess.TimeoutExpired):
         _stop_tool_tree(process, lease)
         raise
-    if os.name == "nt" and timeout is not None and process.returncode == 124:
-        raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
@@ -163,25 +184,28 @@ def _stop_tool_tree(process, lease):
 
 
 def _tool_main():
-    lease, shell, timeout, *command = sys.argv[1:]
+    lease, shell, *command = sys.argv[1:]
     if os.name == "nt":
         api, ctypes = _windows_jobs()
         job = int(lease)
         if not api.AssignProcessToJobObject(job, api.GetCurrentProcess()):
             raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            result = subprocess.call(
-                command, shell=bool(int(shell)), stdin=subprocess.DEVNULL,
-                timeout=float(timeout) if timeout else None,
-            )
-        except subprocess.TimeoutExpired:
-            result = 124
+        result = subprocess.call(command, shell=bool(int(shell)), stdin=subprocess.DEVNULL)
         while _active_processes(api, ctypes, job) > 1:
             time.sleep(0.05)
         api.CloseHandle(job)
         return result
 
     cancelled = False
+    linux = sys.platform.startswith("linux")
+    if linux:
+        import ctypes
+
+        # Adopt orphaned descendants, including tools that start a new session.
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
 
     def request_stop(signum, frame):
         nonlocal cancelled
@@ -197,6 +221,22 @@ def _tool_main():
                 _kill_group(tool.pid)
             time.sleep(0.05)
         result = tool.returncode
+    if linux:
+        children = Path(f"/proc/self/task/{os.getpid()}/children")
+        while True:
+            if cancelled:
+                for pid in children.read_text().split():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            try:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                return result
+            if not pid:
+                time.sleep(0.05)
+
     while True:
         try:
             if cancelled:

@@ -163,3 +163,37 @@ def test_move_project_folder_preserves_env_contents(temp_projects: Path) -> None
     moved_env = target_group / "Project1" / "project.env"
     assert moved_env.exists()
     assert moved_env.read_text(encoding="utf-8") == original_content
+
+@pytest.mark.parametrize('operation', ['write', 'replace', 'unlink'])
+def test_project_env_save_failure_preserves_original(tmp_path, monkeypatch, operation):
+    from src.gui.main_window import CyberpunkGUI
+
+    folder = tmp_path / 'demo'
+    folder.mkdir()
+    old = folder / 'old.env'
+    old.write_bytes(b'old')
+    new_folder = tmp_path / 'new'
+    gui = CyberpunkGUI.__new__(CyberpunkGUI)
+
+    def fail(*args, **kwargs):
+        raise PermissionError('test')
+
+    if operation == 'write':
+        monkeypatch.setattr(gui, '_save_env_file', fail)
+    elif operation == 'replace':
+        monkeypatch.setattr(Path, 'replace', fail)
+    else:
+        original_unlink = Path.unlink
+
+        def unlink(path, *args, **kwargs):
+            if path.name == old.name:
+                fail()
+            return original_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'unlink', unlink)
+
+    with pytest.raises(PermissionError):
+        gui._replace_project_env(old, new_folder, 'new.env', {'ScriptName': 'conf2xml'})
+    assert old.read_bytes() == b'old'
+    assert list(folder.iterdir()) == [old]
+    assert not new_folder.exists()

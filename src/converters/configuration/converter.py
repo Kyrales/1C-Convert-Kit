@@ -8,6 +8,7 @@
 """
 
 import shutil
+from core.conversion_lock import check_conversion_cancelled
 from pathlib import Path
 from typing import Dict, Optional, Callable, Union
 
@@ -94,8 +95,11 @@ class ConfigurationConverter(BaseConverter):
 
     def cleanup_paths(self):
         paths = super().cleanup_paths()
-        if self.convert_tool == 'ibcmd':
-            paths += (Path(self.ibcmd_tool.config_data_directory()),)
+        if (
+            self.convert_tool == 'ibcmd' and self.env_vars.get('IBCMD_DATA')
+            and self.detect_source_type() not in (SourceType.EDT, SourceType.XML)
+        ):
+            paths += (Path(self.env_vars['IBCMD_DATA']),)
         return paths
 
     def _validate_specific(self) -> None:
@@ -716,6 +720,7 @@ class ConfigurationConverter(BaseConverter):
                 self._ensure_dir(dst_dir)
                 self._maybe_clean_dir(dst_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 for item in src_dir.iterdir():
+                    check_conversion_cancelled()
                     target = dst_dir / item.name
                     if item.is_dir():
                         if target.exists():

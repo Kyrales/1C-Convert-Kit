@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 from .sg_import import sg
 from ..core.convert import load_env_file, merge_env_files, project_env_file, validate_project_cleanup
+from converters.base.converter import ValidationError
 from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DIR, SCRIPT_DIR, VERSION
 from .conversion_runner import ConversionRunner
 from .project_editor import ProjectEditorDialog
@@ -53,6 +54,7 @@ class CyberpunkGUI:
             resizable=True,
             background_color=COLORS["bg"],
             return_keyboard_events=True,
+            enable_close_attempted_event=True,
             icon=str(icon_path) if icon_path.exists() else None,
         )
         install_text_shortcuts(self.window)
@@ -454,10 +456,20 @@ class CyberpunkGUI:
             return item["path"]
 
     def handle_events(self) -> None:
+        closing = False
         while True:
-            event, values = self.window.read()  # type: ignore[attr-defined, misc, union-attr]
+            event, values = self.window.read(timeout=100 if closing else None)  # type: ignore[attr-defined, misc, union-attr]
             if event == sg.WIN_CLOSED:  # type: ignore[attr-defined]
                 break
+            if event == sg.WINDOW_CLOSE_ATTEMPTED_EVENT:  # type: ignore[attr-defined]
+                closing = True
+                if self.runner:
+                    self.runner.stop()
+            if closing:
+                if self.conversion_thread is None or not self.conversion_thread.is_alive():
+                    break
+                if event not in ("-LOG-", "-UPDATE_STATUS-", "-CONVERSION_DONE-"):
+                    continue
             if event == "F5:116":
                 self._execute_conversion()
             elif event == "-DEBUG-":
@@ -639,7 +651,7 @@ class CyberpunkGUI:
         _ = self.window["-PROGRESS_BAR-"].update(current_count=0)  # type: ignore[index, attr-defined]
         _ = self.window["-PROGRESS_TEXT-"].update(value="Запуск конвертации...")  # type: ignore[index, attr-defined]
 
-        self.runner = ConversionRunner(self.window)
+        self.runner = ConversionRunner(self.window, debug=self.debug_mode)
         self.conversion_thread = threading.Thread(target=self.runner.run_conversions, args=(selected_projects,), daemon=True)
         self.conversion_thread.start()
 
@@ -675,6 +687,7 @@ class CyberpunkGUI:
         project_root = target_dir or self._get_current_container()
         project_folder = project_root / project_name
         try:
+            self._validate_project_cleanup(params)
             project_folder.mkdir(parents=True, exist_ok=False)
             env_filename = f"{self._sanitize_filename(project_name)}_{script_name}.env"
             env_path = project_folder / env_filename
@@ -684,6 +697,9 @@ class CyberpunkGUI:
             self.update_table()
             _ = self.log_output.print(f"✓ {success_message}\n", text_color=COLORS["success"], end="")  # type: ignore[attr-defined, union-attr]
             return True
+        except ValidationError as error:
+            sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
+            return False
         except Exception as error:
             _ = sg.popup_error(f"Ошибка создания проекта: {error}", background_color=COLORS["bg"], text_color=COLORS["error"])  # type: ignore[attr-defined]
             return False
@@ -742,7 +758,7 @@ class CyberpunkGUI:
             self._select_item_by_path(new_folder)
             self.update_table()
             _ = self.log_output.print(f'✓ Проект "{new_name}" успешно изменен\n', text_color=COLORS["success"], end="")  # type: ignore[attr-defined, union-attr]
-        except ValueError as error:
+        except (ValueError, ValidationError) as error:
             sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
         except Exception as error:
             _ = sg.popup_error(f"Ошибка изменения проекта: {error}", background_color=COLORS["bg"], text_color=COLORS["error"])  # type: ignore[attr-defined]

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core.conversion_lock import ConversionBusy, conversion_lock
+from src.core.conversion_lock import ConversionBusy, conversion_lock, run_tool
 
 
 def test_second_conversion_is_rejected(tmp_path):
@@ -61,3 +61,68 @@ def test_lock_tracks_active_tools_after_worker_exit(tmp_path):
             if time.monotonic() >= until:
                 raise
             time.sleep(0.02)
+
+def test_tool_timeout_stops_descendants_and_keeps_lease_usable():
+    script = (
+        "import subprocess,sys,time;"
+        "subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']);"
+        "time.sleep(20)"
+    )
+    started = time.monotonic()
+    with conversion_lock():
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_tool([sys.executable, "-c", script], timeout=0.8, capture_output=True)
+        assert time.monotonic() - started < 8
+        assert run_tool([sys.executable, "-c", "pass"]).returncode == 0
+
+def test_batch_keeps_lock_between_projects_and_releases_after_stop(tmp_path):
+    import json
+
+    root = Path(__file__).resolve().parents[2]
+    marker, second = (tmp_path / name for name in ('ready', 'second'))
+    code = '''
+import pathlib, sys
+from src.core import convert
+ready, second = map(pathlib.Path, sys.argv[1:])
+original_lock = convert.conversion_lock
+def capture_stop(event):
+    global stopped
+    stopped = event
+    return original_lock(event)
+convert.conversion_lock = capture_stop
+def fake_project(path, output, debug, **kwargs):
+    if path == 'first':
+        ready.touch()
+        assert stopped.wait(8)
+    else:
+        second.touch()
+    return 0
+convert._run_project = fake_project
+raise SystemExit(convert.run_batch())
+'''
+    projects = [{'path': name, 'name': name, 'output': None, 'debug': False} for name in ('first', 'second')]
+    with subprocess.Popen(
+        [sys.executable, '-c', code, str(marker), str(second)],
+        cwd=root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+    ) as worker:
+        worker.stdin.write((json.dumps(projects) + chr(10)).encode('ascii'))
+        worker.stdin.flush()
+        try:
+            until = time.monotonic() + 8
+            while not marker.exists() and worker.poll() is None and time.monotonic() < until:
+                time.sleep(.02)
+            assert marker.exists()
+            with pytest.raises(ConversionBusy):
+                with conversion_lock():
+                    pass
+        finally:
+            worker.stdin.close()
+            try:
+                worker.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                raise
+    assert worker.returncode == 1
+    assert not second.exists()
+    with conversion_lock():
+        pass
