@@ -8,6 +8,7 @@
 """
 
 import shutil
+from uuid import uuid4
 from core.conversion_lock import check_conversion_cancelled
 from pathlib import Path
 from typing import Dict, Optional, Callable, Union
@@ -87,7 +88,7 @@ class ConfigurationConverter(BaseConverter):
             SourceType.CF_FILE, SourceType.EDT, SourceType.XML, SourceType.FILE_IB, SourceType.SERVER_IB,
         ):
             return 'V8_CONF_CLEAN_DST'
-        if script == 'conf2edt' and source_type == SourceType.CF_FILE:
+        if script == 'conf2edt' and source_type in (SourceType.CF_FILE, SourceType.XML):
             return 'V8_CONF_CLEAN_DST'
         if script == 'conf2xml' and source_type == SourceType.UNKNOWN and self.env_vars.get('GIT_BRANCH_SRC', '').strip():
             return 'V8_CONF_CLEAN_DST'
@@ -578,6 +579,34 @@ class ConfigurationConverter(BaseConverter):
                 self.temp_manager.preserve_on_error()
             raise
     
+    def _import_xml_configuration_to_edt(self) -> int:
+        """Публикует только проверенный EDT-проект текущего импорта."""
+        source = Path(self.src_path)
+        if not (source / 'Configuration.xml').is_file():
+            raise ValidationError(f"Не найден Configuration.xml: {source}")
+        if not self.edt_tool.is_available():
+            raise ToolNotFoundError("EDT CLI не найден. Укажите EDTCLI_TOOL")
+        assert self.temp_dir is not None
+        self.validate_cleanup()
+        output = Path(self.dst_path)
+        self._validate_export_path(output)
+        project = self.temp_dir / f'edt_result_{uuid4().hex}'
+        result = self.edt_tool.import_configuration_files_to_edt_project(
+            xml_source_path=source, edt_project_path=project,
+            workspace_path=self.temp_dir / 'edt_ws', entity_type="конфигурации",
+        )
+        if result != 0 or not (project / '.project').is_file() or not (project / 'src').is_dir():
+            raise ToolExecutionError(f"Проект EDT текущего запуска не создан: {output}", temp_dir=self.temp_dir)
+        for entry in project.rglob('*'):
+            target = output / entry.relative_to(project)
+            self._validate_export_path(target)
+            if target.exists() and target.is_dir() != entry.is_dir():
+                raise ValidationError(f"Путь назначения занят объектом другого типа: {target}")
+        self._maybe_clean_dir(output, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
+        shutil.copytree(project, output, dirs_exist_ok=True)
+        self.log_success(f"Конфигурация выгружена в EDT: {output}")
+        return 0
+
     def _convert_from_xml(self) -> int:
         """
         Конвертирует конфигурацию из XML файлов в CF файл.
@@ -588,6 +617,8 @@ class ConfigurationConverter(BaseConverter):
             int: Код возврата (0 - успех, 1 - ошибка)
         """
         script_name = self.env_vars.get('ScriptName', '').lower()
+        if script_name == 'conf2edt':
+            return self._import_xml_configuration_to_edt()
         if script_name == 'conf2ib':
             self.log_info("Конвертация XML -> IB")
             self.report_progress("Конвертация XML -> IB", 0)

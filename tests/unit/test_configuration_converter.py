@@ -247,3 +247,58 @@ def test_explicit_file_reference_keeps_unc_and_posix_root():
     raw = r'C:\exports\project;Ref=backup'
     assert parse_ib_reference(raw) == (False, '', raw)
     assert parse_ib_reference(f'File="{raw}";') == (False, '', raw)
+
+
+
+def test_conf2edt_xml_checks_current_project_before_publication(tmp_path, monkeypatch):
+    source = tmp_path / 'xml'
+    source.mkdir()
+    (source / 'Configuration.xml').write_text('<Configuration/>')
+    output = tmp_path / 'result'
+    output.mkdir()
+    (output / '.project').write_text('old')
+    (output / 'src').mkdir()
+    (output / 'unrelated.txt').write_text('keep')
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2edt', 'V8_SRC_PATH': str(source),
+        'V8_DST_PATH': str(output), 'V8_TEMP_AFTER_CLEAN': '0',
+    }, silent=True)
+    converter.temp_dir = tmp_path / 'work'
+    converter.temp_dir.mkdir()
+    monkeypatch.setattr(converter.edt_tool, 'is_available', lambda: True)
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', lambda **kwargs: 0)
+    import pytest
+    with pytest.raises(Exception):
+        converter._convert_from_xml()
+    assert (output / '.project').read_text() == 'old'
+    def import_project(**kwargs):
+        project = kwargs['edt_project_path']
+        project.mkdir(parents=True, exist_ok=True)
+        (project / '.project').write_text('fresh')
+        (project / 'src').mkdir()
+        (project / 'src/Object.mdo').write_text('object')
+        return 0
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', import_project)
+    assert converter._convert_from_xml() == 0
+    assert (output / '.project').read_text() == 'fresh'
+    assert (output / 'src/Object.mdo').is_file()
+    assert (output / 'unrelated.txt').read_text() == 'keep'
+
+
+
+def test_conf2edt_xml_cleanup_rejects_source_overlap(tmp_path, monkeypatch):
+    import pytest
+    source = tmp_path / 'xml'
+    source.mkdir()
+    marker = source / 'Configuration.xml'
+    marker.write_text('<Configuration/>')
+    for destination in (source, tmp_path):
+        converter = ConfigurationConverter({
+            'ScriptName': 'conf2edt', 'V8_SRC_PATH': str(source),
+            'V8_DST_PATH': str(destination), 'V8_CONF_CLEAN_DST': '1',
+        }, silent=True)
+        converter.temp_dir = tmp_path / 'work'
+        monkeypatch.setattr(converter.edt_tool, 'is_available', lambda: True)
+        with pytest.raises(Exception):
+            converter._convert_from_xml()
+        assert marker.is_file()
