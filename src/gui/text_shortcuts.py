@@ -4,6 +4,29 @@ import tkinter as tk
 from tkinter import ttk
 
 
+class _VariableReference:
+    """Доступ к существующей Tcl-переменной без владения её временем жизни."""
+
+    def __init__(self, widget, name):
+        self.widget = widget
+        self.name = name if name.startswith('::') else '::' + name
+
+    def get(self):
+        return str(self.widget.tk.globalgetvar(self.name))
+
+    def set(self, value):
+        self.widget.tk.globalsetvar(self.name, value)
+
+    def trace_add(self, mode, callback):
+        command = self.widget.register(callback)
+        self.widget.tk.call('trace', 'add', 'variable', self.name, mode, command)
+        return command
+
+    def trace_remove(self, mode, command):
+        self.widget.tk.call('trace', 'remove', 'variable', self.name, mode, command)
+        self.widget.deletecommand(command)
+
+
 class _EntryHistory:
     """История для Entry: в отличие от Text, Tk не предоставляет ей undo."""
 
@@ -53,6 +76,11 @@ def handle_control_keypress(event):
     """Обрабатывает Ctrl+букву, включая русскую раскладку Windows."""
     keycode = getattr(event, 'keycode', None)
     keysym = str(getattr(event, 'keysym', '')).lower()
+    keysym = {
+        'cyrillic_ef': 'a', 'ф': 'a', 'cyrillic_es': 'c', 'с': 'c',
+        'cyrillic_em': 'v', 'м': 'v', 'cyrillic_che': 'x', 'ч': 'x',
+        'cyrillic_en': 'y', 'н': 'y', 'cyrillic_ya': 'z', 'я': 'z',
+    }.get(keysym, keysym)
     actions = {65: 'select', 67: 'copy', 86: 'paste', 88: 'cut',
                89: 'redo', 90: 'undo'}
     action = actions.get(keycode) or {
@@ -90,8 +118,12 @@ def prepare_text_widget(widget, variable=None):
             widget.configure(undo=True, maxundo=100)
     elif isinstance(widget, (tk.Entry, ttk.Entry)):
         if not isinstance(widget, ttk.Combobox) and variable is None:
-            variable = tk.StringVar(master=widget, value=widget.get())
-            widget.configure(textvariable=variable)
+            variable_name = str(widget.cget('textvariable'))
+            if variable_name:
+                variable = _VariableReference(widget, variable_name)
+            else:
+                variable = tk.StringVar(master=widget, value=widget.get())
+                widget.configure(textvariable=variable)
         if not isinstance(widget, ttk.Combobox):
             widget._convert_kit_entry_history = _EntryHistory(widget, variable)
     else:
@@ -102,6 +134,11 @@ def prepare_text_widget(widget, variable=None):
 
 def install_text_shortcuts(window):
     """Подключает текстовые сочетания ко всем полям окна FreeSimpleGUI."""
+    root = window.TKroot._root()
+    if not getattr(root, '_convert_kit_shortcuts_map_binding', None):
+        root._convert_kit_shortcuts_map_binding = root.bind_all(
+            '<Map>', lambda event: prepare_text_widget(event.widget), add='+'
+        )
     for element in window.AllKeysDict.values():
         widget = getattr(element, 'Widget', None)
         if widget is not None:

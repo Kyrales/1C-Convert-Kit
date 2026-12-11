@@ -311,3 +311,20 @@ class TestProjectEditorModes(unittest.TestCase):
 if __name__ == '__main__':
     # Запуск тестов с подробным выводом
     unittest.main(verbosity=2)
+
+
+
+def test_save_preserves_inherited_required_paths(tmp_path):
+    env = tmp_path / 'project.env'
+    env.write_text('ScriptName=conf2cf\n', encoding='utf-8')
+    dialog = ProjectEditorDialog.__new__(ProjectEditorDialog)
+    dialog.project_data = {'env_path': str(env)}
+    dialog.base_env_params = {'V8_SRC_PATH': 'base-source', 'V8_DST_PATH': 'base-output.cf'}
+    dialog._get_script_params = lambda script: {'V8_SRC_PATH': {'required': True}, 'V8_DST_PATH': {'required': True}}
+    values = {'-CHK_V8_SRC_PATH-': True, '-VAL_V8_SRC_PATH-': 'base-source',
+              '-CHK_V8_DST_PATH-': True, '-VAL_V8_DST_PATH-': 'base-output.cf'}
+    assert dialog._parameters_for_save(values, 'conf2cf') == {'ScriptName': 'conf2cf'}
+    values['-VAL_V8_DST_PATH-'] = 'edited.cf'
+    assert dialog._parameters_for_save(values, 'conf2cf') == {'ScriptName': 'conf2cf', 'V8_DST_PATH': 'edited.cf'}
+    env.write_text('V8_SRC_PATH=base-source\n', encoding='utf-8')
+    assert dialog._parameters_for_save(values, 'conf2cf')['V8_SRC_PATH'] == 'base-source'

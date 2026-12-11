@@ -7,6 +7,9 @@
 - IB -> CFE
 """
 
+import shutil
+import xml.etree.ElementTree as ET
+from uuid import uuid4
 from pathlib import Path
 from typing import Dict, Optional, Callable
 
@@ -83,6 +86,8 @@ class ExtensionConverter(BaseConverter):
 
     def cleanup_paths(self):
         paths = super().cleanup_paths()
+        if self.convert_tool == 'ibcmd' and self.env_vars.get('IBCMD_DATA'):
+            paths += (Path(self.env_vars['IBCMD_DATA']),)
         if self.base_ib:
             server, _, base_path = parse_ib_reference(self.base_ib)
             if not server:
@@ -104,6 +109,8 @@ class ExtensionConverter(BaseConverter):
         """
         # Получаем тип конвертации
         script_name = self.env_vars.get('ScriptName', '').lower()
+        if Path(self.src_path).exists():
+            self._validate_route(self.detect_source_type())
         
         dst_path_obj = Path(self.dst_path)
         
@@ -119,12 +126,7 @@ class ExtensionConverter(BaseConverter):
                 )
             self._validate_binary_env_flag('V8_IB_UPDATE')
             is_server, server, base = parse_ib_reference(self.dst_path)
-            looks_server = (
-                self.dst_path.lower().startswith('/s')
-                or 'srvr=' in self.dst_path.lower()
-                or 'ref=' in self.dst_path.lower()
-            )
-            if looks_server and not (is_server and server and base):
+            if is_server and not (server and base):
                 raise ValidationError(
                     f"Некорректная серверная ИБ в V8_DST_PATH: {self.dst_path}"
                 )
@@ -172,6 +174,26 @@ class ExtensionConverter(BaseConverter):
                     f"получено: {self.dst_path}"
                 )
     
+    def _validate_route(self, source_type: SourceType) -> None:
+        script = self.env_vars.get('ScriptName', '').lower()
+        allowed = {
+            'ext2xml': (SourceType.CFE_FILE,), 'ext2edt': (SourceType.CFE_FILE,),
+            'ext2cfe': (SourceType.XML, SourceType.EDT, SourceType.FILE_IB, SourceType.SERVER_IB),
+            'ext2ib': (SourceType.CFE_FILE, SourceType.XML, SourceType.EDT),
+        }
+        if script not in allowed:
+            return
+        if source_type not in allowed[script]:
+            raise ValidationError(f"Режим {script} не поддерживает {source_type.value}; ожидаются {[t.value for t in allowed[script]]}")
+        if source_type in (SourceType.XML, SourceType.EDT):
+            source = Path(self.src_path)
+            metadata = source / ('Configuration.xml' if source_type == SourceType.XML else 'src/Configuration/Configuration.mdo')
+            if not metadata.is_file():
+                raise ValidationError(f"Ожидается проект расширения: {source}")
+            tree = ET.parse(metadata)
+            if not any(node.tag.rsplit('}', 1)[-1].lower() == 'configurationextensionpurpose' for node in tree.iter()):
+                raise ValidationError(f"Источник не является расширением: {source}")
+
     def _do_convert(self) -> int:
         """
         Выполняет конвертацию расширения.
@@ -183,6 +205,7 @@ class ExtensionConverter(BaseConverter):
         """
         # Определяем тип источника
         source_type = self.detect_source_type()
+        self._validate_route(source_type)
         self.log_info(f"Тип источника: {source_type.value}")
         self.log_info(f"Имя расширения: {self.ext_name}")
 
@@ -221,7 +244,7 @@ class ExtensionConverter(BaseConverter):
         source_path = Path(self.src_path)
         if source_type == SourceType.EDT:
             if not self.edt_tool.is_available():
-                raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден")
+                raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден")
             xml_path = self.temp_dir / 'extension_xml'
             workspace = self.temp_dir / 'edt_ws'
             xml_path.mkdir(parents=True, exist_ok=True)
@@ -309,6 +332,7 @@ class ExtensionConverter(BaseConverter):
         return prepare_base_infobase(
             base_ib=self.base_ib,
             base_config=self.base_config,
+            edt_tool=self.edt_tool,
             temp_dir=self.temp_dir,
             v8_tool=self.v8_tool,
             logger=self.logger,
@@ -330,7 +354,7 @@ class ExtensionConverter(BaseConverter):
         # Проверяем доступность EDT инструмента
         if not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
+                "EDT инструмент (1cedtcli) не найден. " +
                 "Установите EDT или укажите путь в переменной EDT_TOOL"
             )
         
@@ -652,211 +676,71 @@ class ExtensionConverter(BaseConverter):
 
     
     def _convert_from_cfe(self) -> int:
-        """
-        Конвертирует расширение из CFE файла в XML или EDT.
-        
-        Последовательность: CFE -> IB -> XML/EDT
-        
-        Returns:
-            int: Код возврата (0 - успех, 1 - ошибка)
-        """
-        # Получаем тип конвертации
-        script_name = self.env_vars.get('ScriptName', '').lower()
-        
-        if script_name == 'ext2xml':
-            self.log_info("Конвертация CFE -> XML")
-            self.report_progress("Конвертация CFE -> XML", 0)
-            target_format = "XML"
-        elif script_name == 'ext2edt':
-            self.log_info("Конвертация CFE -> EDT")
-            self.report_progress("Конвертация CFE -> EDT", 0)
-            target_format = "EDT"
-        else:
-            raise ValidationError(
-                f"Неподдерживаемый тип конвертации из CFE: {script_name}. " +
-                f"Поддерживаются: ext2xml, ext2edt"
-            )
-        
-        # Извлекаем имя расширения из имени файла, если не указано
+        script = self.env_vars.get('ScriptName', '').lower()
+        if script not in ('ext2xml', 'ext2edt'):
+            raise ValidationError(f"Неподдерживаемый режим CFE: {script}")
+        if self.convert_tool not in ('designer', 'ibcmd'):
+            raise ValidationError("V8_CONVERT_TOOL должен быть designer или ibcmd")
+        assert self.temp_dir is not None
+        self.validate_cleanup()
+        self._validate_export_path(Path(self.dst_path))
         if not self.ext_name:
-            cfe_name = Path(self.src_path).stem
-            # Убираем расширение .Колонтитулы из имени
-            if '.' in cfe_name:
-                self.ext_name = cfe_name.split('.', 1)[1]
-            else:
-                self.ext_name = cfe_name
-            self.log_info(f"Имя расширения определено из файла: {self.ext_name}")
-        
-        # Проверяем доступность инструментов
-        if not self.v8_tool.is_available():
-            raise ToolNotFoundError(
-                "1cv8.exe не найден. " +
-                "Установите платформу 1С или укажите путь в переменной V8_TOOL"
+            self.ext_name = Path(self.src_path).stem.split('.', 1)[-1]
+        ibcmd = self.ibcmd_tool
+        is_server, server, base = parse_ib_reference(self.base_ib)
+        if self.convert_tool == 'ibcmd' and is_server:
+            if not server or not base:
+                raise ValidationError("V8_BASE_IB должна содержать сервер и имя ИБ")
+            bound = parse_ib_reference(self.env_vars.get('V8_BASE_IB_DB_REF', ''))
+            if bound != (is_server, server, base):
+                raise ValidationError("V8_BASE_IB_DB_REF не совпадает с выбранной V8_BASE_IB")
+            db_server = self.env_vars.get('V8_BASE_IB_DB_SERVER', '').strip()
+            db_name = self.env_vars.get('V8_BASE_IB_DB_NAME', '').strip()
+            if not db_server or not db_name:
+                raise ValidationError("Для серверной V8_BASE_IB задайте V8_BASE_IB_DB_SERVER и V8_BASE_IB_DB_NAME")
+            ibcmd = IbcmdToolWrapper({**self.env_vars, 'V8_IB_SERVER': db_server, 'V8_IB_NAME': db_name}, self.logger)
+            ibcmd.work_dir = self.temp_dir
+        if script == 'ext2edt' and not self.edt_tool.is_available():
+            raise ToolNotFoundError("EDT CLI не найден")
+        connection = self._prepare_base_ib()
+        is_server, _, file_path = parse_ib_reference(connection)
+        work = self.temp_dir / f'extension_{uuid4().hex}'
+        work.mkdir()
+        xml = work / 'xml'
+        xml.mkdir()
+        if self.convert_tool == 'ibcmd':
+            result = ibcmd.import_config_from_cf(
+                db_path=Path(file_path) if not is_server else Path('.'), cf_file=Path(self.src_path),
+                extension_name=self.ext_name, use_server=is_server, allow_fallback=False,
             )
-        
-        if target_format == "EDT" and not self.edt_tool.is_available():
-            raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli) не найден. " +
-                "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
+        else:
+            result = self.v8_tool.load_config_from_cf(connection, Path(self.src_path), work / 'load.log', extension_name=self.ext_name)
+        if result != 0:
+            raise ToolExecutionError("Ошибка загрузки CFE", temp_dir=self.temp_dir)
+        if self.convert_tool == 'ibcmd':
+            result = ibcmd.export_config_to_files(
+                db_path=Path(file_path) if not is_server else Path('.'), output_dir=xml,
+                extension_name=self.ext_name, server_reference=connection if is_server else None,
             )
-        
-        # Проверяем что temp_dir создана
-        assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
-        
-        output_dir = Path(self.dst_path)
-        self._validate_export_path(output_dir)
-
-        try:
-            # Этап 1: Подготовка базовой ИБ
-            self.log_info("Этап 1/3: Подготовка базовой ИБ...")
-            self.report_progress("Подготовка базовой ИБ", 10)
-            
-            ib_connection = self._prepare_base_ib()
-            self.report_progress("Базовая ИБ готова", 30)
-            
-            # Этап 2: Загружаем расширение из CFE в ИБ
-            self.start_stage("Этап 2/3: Загрузка расширения из CFE файла...")
-            self.report_progress("Загрузка расширения", 40)
-            
-            cfe_file = Path(self.src_path)
-            load_log_file = self.temp_dir / 'load_cfe.log'
-            
-            # Формируем команду загрузки CFE
-            ib_path_str = str(ib_connection).replace('\\', '/')
-            ib_conn_str = f'File={ib_path_str};'
-            
-            cmd = [
-                str(self.v8_tool.tool_path),
-                'DESIGNER',
-                '/IBConnectionString', ib_conn_str,
-                '/DisableStartupDialogs',
-                '/Out', str(load_log_file),
-                '/LoadCfg', str(cfe_file),
-                '-Extension', self.ext_name
-            ]
-            
-            import subprocess
-            result = run_tool(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding='cp1251',
-                errors='replace'
+        else:
+            result = self.v8_tool.dump_config_to_files(connection, xml, work / 'dump.log', extension_name=self.ext_name)
+        if result != 0 or not (xml / 'Configuration.xml').is_file():
+            raise ToolExecutionError("XML расширения не создан", temp_dir=self.temp_dir)
+        metadata = ET.parse(xml / 'Configuration.xml').getroot()
+        configurations = [node for node in metadata if node.tag.rsplit('}', 1)[-1] == 'Configuration']
+        if len(configurations) != 1:
+            raise ToolExecutionError("XML не содержит метаданные расширения", temp_dir=self.temp_dir)
+        properties = next((node for node in configurations[0] if node.tag.rsplit('}', 1)[-1] == 'Properties'), None)
+        fields = {node.tag.rsplit('}', 1)[-1]: node.text for node in properties} if properties is not None else {}
+        if fields.get('Name') != self.ext_name or not fields.get('ConfigurationExtensionPurpose'):
+            raise ToolExecutionError("Выгружено другое расширение или основная конфигурация", temp_dir=self.temp_dir)
+        generated = xml
+        if script == 'ext2edt':
+            generated = work / 'project'
+            result = self.edt_tool.import_configuration_files_to_edt_project(
+                xml_source_path=xml, edt_project_path=generated, workspace_path=work / 'workspace', entity_type="расширения",
             )
-            
-            if result.returncode != 0:
-                raise ToolExecutionError(
-                    "Ошибка при загрузке CFE файла в ИБ",
-                    temp_dir=self.temp_dir
-                )
-            
-            self.end_stage("Расширение загружено в ИБ")
-            self.report_progress("Расширение загружено", 60)
-            
-            # Этап 3: Выгружаем в целевой формат
-            self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST', strict=True)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            self._validate_export_tree(output_dir)
-
-            if target_format == "XML":
-                self.start_stage("Этап 3/3: Выгрузка расширения в XML...")
-                self.report_progress("Выгрузка в XML", 70)
-                
-                dump_log_file = self.temp_dir / 'dump_xml.log'
-                
-                # Формируем команду выгрузки в XML
-                cmd = [
-                    str(self.v8_tool.tool_path),
-                    'DESIGNER',
-                    '/IBConnectionString', ib_conn_str,
-                    '/DisableStartupDialogs',
-                    '/Out', str(dump_log_file),
-                    '/DumpConfigToFiles', str(output_dir),
-                    '-Extension', self.ext_name
-                ]
-                
-                result = run_tool(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    encoding='cp1251',
-                    errors='replace'
-                )
-                
-                if result.returncode != 0:
-                    raise ToolExecutionError(
-                        "Ошибка при выгрузке расширения в XML",
-                        temp_dir=self.temp_dir
-                    )
-                
-                # Проверяем что XML файлы созданы
-                config_xml = output_dir / 'Configuration.xml'
-                if not config_xml.exists():
-                    raise ToolExecutionError(
-                        f"Файл Configuration.xml не создан: {config_xml}",
-                        temp_dir=self.temp_dir
-                    )
-                
-                self.end_stage(f"Расширение успешно выгружено в XML: {output_dir}")
-                
-            else:  # EDT
-                self.start_stage("Этап 3/3: Выгрузка расширения в EDT...")
-                self.report_progress("Выгрузка в EDT", 70)
-                
-                # Сначала выгружаем в XML
-                temp_xml = self.temp_dir / 'tmp_xml'
-                _ = temp_xml.mkdir(exist_ok=True)
-                
-                dump_log_file = self.temp_dir / 'dump_xml.log'
-                
-                cmd = [
-                    str(self.v8_tool.tool_path),
-                    'DESIGNER',
-                    '/IBConnectionString', ib_conn_str,
-                    '/DisableStartupDialogs',
-                    '/Out', str(dump_log_file),
-                    '/DumpConfigToFiles', str(temp_xml),
-                    '-Extension', self.ext_name
-                ]
-                
-                result = run_tool(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    encoding='cp1251',
-                    errors='replace'
-                )
-                
-                if result.returncode != 0:
-                    raise ToolExecutionError(
-                        "Ошибка при выгрузке расширения в XML",
-                        temp_dir=self.temp_dir
-                    )
-                
-                # Затем импортируем XML в EDT
-                edt_workspace = self.temp_dir / 'edt_ws'
-                
-                # Используем метод из EdtToolWrapper
-                result = self.edt_tool.import_configuration_files_to_edt_project(
-                    xml_source_path=temp_xml,
-                    edt_project_path=output_dir,
-                    workspace_path=edt_workspace,
-                    entity_type="расширения"
-                )
-                
-                if result != 0:
-                    raise ToolExecutionError(
-                        "Ошибка при импорте расширения в EDT",
-                        temp_dir=self.temp_dir
-                    )
-                
-                self.end_stage(f"Расширение успешно выгружено в EDT: {output_dir}")
-            
-            self.report_progress("Конвертация завершена", 100)
-            return 0
-            
-        except Exception as e:
-            self.log_error(f"Ошибка при конвертации CFE -> {target_format}: {e}")
-            if self.temp_manager:
-                self.temp_manager.preserve_on_error()
-            raise
+            if result != 0 or not (generated / '.project').is_file() or not (generated / 'src').is_dir():
+                raise ToolExecutionError("EDT-проект расширения не создан", temp_dir=self.temp_dir)
+        self._publish_directory(generated, Path(self.dst_path), 'V8_EXT_CLEAN_DST')
+        return 0

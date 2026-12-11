@@ -2,16 +2,18 @@
 Конвертер для валидации EDT проектов 1С.
 
 Поддерживает валидацию EDT проектов с использованием EDT инструментов
-(ring или 1cedtcli). Принимает на вход только EDT проекты.
+(1cedtcli). Принимает на вход только EDT проекты.
 
 Для конвертации других форматов в EDT используйте соответствующие конвертеры:
 - conf2edt - для конфигураций (CF, XML, IB)
-- ext2edt - для расширений (CFE, XML, IB)
+- ext2edt - для расширений (CFE)
 - dp2edt - для обработок и отчетов (EPF, ERF, XML)
 """
 
 import os
 import subprocess
+from tempfile import mkdtemp
+import shutil
 from core.conversion_lock import run_tool
 from pathlib import Path
 from typing import Dict, Optional, Callable, Tuple
@@ -22,7 +24,7 @@ from ..base.converter import (
     ValidationError,
     ToolNotFoundError
 )
-from ..base.tools import format_command_for_log
+from ..base.tools import format_command_for_log, find_edt_tool
 
 
 class ValidationConverter(BaseConverter):
@@ -30,12 +32,12 @@ class ValidationConverter(BaseConverter):
     Конвертер для валидации EDT проектов 1С.
     
     Выполняет валидацию EDT проектов с использованием EDT инструментов
-    (ring или 1cedtcli). Принимает на вход только EDT проекты.
+    (1cedtcli). Принимает на вход только EDT проекты.
     
     Параметры из .env:
         V8_SRC_PATH: Путь к EDT проекту (обязательно)
         V8_DST_PATH: Путь к отчету валидации или каталогу для отчета (обязательно)
-        V8_EDT_VERSION: Версия EDT (опционально, по умолчанию 2024.2)
+        V8_EDT_VERSION: Версия EDT
         EDTCLI_TOOL: Путь к 1cedtcli.exe (опционально)
     
     Args:
@@ -108,7 +110,7 @@ class ValidationConverter(BaseConverter):
                 f"Обнаружен тип источника: {source_type.value}\n" +
                 f"Для конвертации других форматов в EDT используйте:\n" +
                 f"  - conf2edt - для конфигураций (CF, XML, IB)\n" +
-                f"  - ext2edt - для расширений (CFE, XML, IB)\n" +
+                f"  - ext2edt - для расширений (CFE)\n" +
                 f"  - dp2edt - для обработок и отчетов (EPF, ERF, XML)"
             )
         
@@ -145,90 +147,11 @@ class ValidationConverter(BaseConverter):
         return dst / 'validation_report.txt'
     
     def _find_edt_tool(self) -> Tuple[str, str]:
-        """
-        Находит EDT инструмент (ring или 1cedtcli).
-        
-        Порядок поиска:
-        1. Переменная EDTCLI_TOOL из env (приоритет)
-        2. Автопоиск 1cedtcli.exe в Program Files
-        3. Переменная RING_TOOL из env
-        4. ring в PATH
-        
-        Returns:
-            Tuple[str, str]: (tool_type, tool_path)
-                tool_type: 'ring' или 'edtcli'
-                tool_path: полный путь к инструменту
-        
-        Raises:
-            ToolNotFoundError: Если инструменты не найдены
-        """
-        # 1. Проверяем EDTCLI_TOOL из env (приоритет!)
-        edtcli_tool = self.env_vars.get('EDTCLI_TOOL')
-        if edtcli_tool:
-            edtcli_path = Path(edtcli_tool)
-            if edtcli_path.exists():
-                self.log_info(f"Используется EDTCLI_TOOL из переменной окружения")
-                return ('edtcli', str(edtcli_path))
-        
-        # 2. Ищем 1cedtcli.exe автоматически
-        edt_version = self.env_vars.get('V8_EDT_VERSION', '')
-        program_files = os.environ.get('PROGRAMW6432', 'C:\\Program Files')
-        edt_base = Path(program_files) / '1C' / '1CE' / 'components'
-        
-        if edt_base.exists():
-            # Формируем паттерн поиска
-            if edt_version:
-                # Проверяем версию - если >= 2024, используем новый формат
-                try:
-                    version_year = int(edt_version.split('.')[0])
-                    if version_year >= 2024:
-                        pattern = f'1c-edt-{edt_version}*'
-                    else:
-                        pattern = f'1c-edt-{edt_version}*'
-                except (ValueError, IndexError):
-                    pattern = f'1c-edt-{edt_version}*'
-            else:
-                pattern = '1c-edt-*'
-            
-            # Ищем подходящую версию (сортируем в обратном порядке для выбора новейшей)
-            matching_dirs = sorted(edt_base.glob(pattern), reverse=True)
-            for edt_dir in matching_dirs:
-                edtcli = edt_dir / '1cedtcli.exe'
-                if edtcli.exists():
-                    self.log_info(f"Найден 1cedtcli.exe: {edt_dir.name}")
-                    return ('edtcli', str(edtcli))
-        
-        # 3. Проверяем RING_TOOL из env
-        ring_tool = self.env_vars.get('RING_TOOL')
-        if ring_tool:
-            ring_path = Path(ring_tool)
-            if ring_path.exists():
-                self.log_info(f"Используется RING_TOOL из переменной окружения")
-                return ('ring', str(ring_path))
-        
-        # 4. Ищем ring в PATH (последний приоритет)
-        try:
-            result = run_tool(
-                ['where', 'ring'],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            if result.returncode == 0:
-                ring_path = result.stdout.strip().split('\n')[0]
-                self.log_info(f"Найден ring в PATH")
-                return ('ring', ring_path)
-        except Exception:
-            pass
-        
-        # Не найдено ни одного инструмента
-        raise ToolNotFoundError(
-            "EDT инструмент не найден.\n" +
-            "Установите ring или 1C:EDT, либо укажите путь в переменных:\n" +
-            "  - EDTCLI_TOOL - путь к 1cedtcli.exe (рекомендуется)\n" +
-            "  - RING_TOOL - путь к ring.bat"
-        )
-    
+        selected = find_edt_tool(self.env_vars)
+        if selected:
+            return selected[0], str(selected[1])
+        raise ToolNotFoundError('EDT инструмент не найден. Укажите EDTCLI_TOOL или установите EDT.')
+
     def _parse_validation_report(self, report_path: Path) -> None:
         """
         Парсит отчет валидации и выводит статистику.
@@ -272,7 +195,7 @@ class ValidationConverter(BaseConverter):
                 
                 severity = parts[1].strip().lower()
                 
-                if 'критическая' in severity or 'critical' in severity:
+                if severity in ('критическая', 'critical'):
                     critical += 1
                     # Сохраняем критическое замечание для вывода
                     if len(parts) >= 8:
@@ -281,11 +204,11 @@ class ValidationConverter(BaseConverter):
                         line_num = parts[6].strip()
                         description = parts[7].strip()
                         critical_issues.append(f"{obj} ({line_num}): {description}")
-                elif 'значительная' in severity or 'major' in severity:
+                elif severity in ('значительная', 'major'):
                     major += 1
-                elif 'незначительная' in severity or 'minor' in severity:
+                elif severity in ('незначительная', 'minor'):
                     minor += 1
-                elif 'тривиальная' in severity or 'trivial' in severity:
+                elif severity in ('тривиальная', 'trivial'):
                     trivial += 1
             
             # Выводим статистику
@@ -320,7 +243,7 @@ class ValidationConverter(BaseConverter):
         """
         Выполняет валидацию EDT проекта.
         
-        Использует EDT инструменты (ring или 1cedtcli) для проверки корректности проекта.
+        Использует EDT инструменты (1cedtcli) для проверки корректности проекта.
         
         Returns:
             int: Код возврата (0 - успех, 1 - ошибка)
@@ -328,9 +251,13 @@ class ValidationConverter(BaseConverter):
         self.log_info("Валидация EDT проекта")
         self.report_progress("Валидация EDT проекта", 0)
         
+        report_workspace = None
+        current_report = None
         try:
             # 1. Определяем путь к отчету
             report_path = self._get_report_path()
+            report_workspace = Path(mkdtemp(prefix='.edt-report-', dir=report_path.parent))
+            current_report = report_workspace / report_path.name
             self.log_info(f"Отчет валидации: {report_path}")
             self.report_progress("Подготовка", 10)
             
@@ -353,25 +280,14 @@ class ValidationConverter(BaseConverter):
             self.report_progress("Инструмент найден", 30)
             
             # 5. Формируем команду
-            if tool_type == 'ring':
-                edt_version = self.env_vars.get('V8_EDT_VERSION', '2024.2')
-                cmd = [
-                    tool_path,
-                    f'edt@{edt_version}',
-                    'workspace', 'validate',
-                    '--project-list', str(edt_project),
-                    '--workspace-location', str(workspace_path),
-                    '--file', str(report_path)
-                ]
-            else:  # edtcli
-                cmd = [
-                    tool_path,
-                    '-data', str(workspace_path),
-                    '-command', 'validate',
-                    '--project-list', str(edt_project),
-                    '--file', str(report_path)
-                ]
-            
+            cmd = [
+                tool_path,
+                '-data', str(workspace_path),
+                '-command', 'validate',
+                '--project-list', str(edt_project),
+                '--file', str(current_report)
+            ]
+
             # 6. Запускаем валидацию
             self.log_info("Запуск валидации EDT проекта...")
             self.report_progress("Выполнение валидации", 40)
@@ -393,6 +309,9 @@ class ValidationConverter(BaseConverter):
             
             # 7. Обрабатываем результат
             if result.returncode == 0:
+                if current_report.is_symlink() or not current_report.is_file():
+                    raise ValidationError(f"Отчёт текущего запуска не создан: {report_path}")
+                current_report.replace(report_path)
                 self.log_success("Валидация завершена успешно")
                 self.log_info(f"Отчет сохранен: {report_path}")
                 
@@ -412,8 +331,8 @@ class ValidationConverter(BaseConverter):
                             self.log_error(f"  {line}")
                 
                 # Пытаемся распарсить отчет даже при ошибке
-                if report_path.exists():
-                    self._parse_validation_report(report_path)
+                if current_report.is_file():
+                    self._parse_validation_report(current_report)
                 
                 if self.temp_manager:
                     self.temp_manager.preserve_on_error()
@@ -425,6 +344,12 @@ class ValidationConverter(BaseConverter):
             if self.temp_manager:
                 self.temp_manager.preserve_on_error()
             raise
+        finally:
+            if report_workspace is not None:
+                if current_report is not None and not current_report.is_symlink() and current_report.is_file():
+                    self.log_warning(f"Отчёт неуспешного запуска сохранён: {current_report}")
+                else:
+                    shutil.rmtree(report_workspace, ignore_errors=True)
     
     def _validate_edt_structure(self, edt_project: Path) -> None:
         """

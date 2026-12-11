@@ -8,6 +8,7 @@
 """
 
 import shutil
+from uuid import uuid4
 from core.conversion_lock import check_conversion_cancelled
 from pathlib import Path
 from typing import Dict, Optional, Callable, Union
@@ -87,7 +88,7 @@ class ConfigurationConverter(BaseConverter):
             SourceType.CF_FILE, SourceType.EDT, SourceType.XML, SourceType.FILE_IB, SourceType.SERVER_IB,
         ):
             return 'V8_CONF_CLEAN_DST'
-        if script == 'conf2edt' and source_type == SourceType.CF_FILE:
+        if script == 'conf2edt' and source_type in (SourceType.CF_FILE, SourceType.XML):
             return 'V8_CONF_CLEAN_DST'
         if script == 'conf2xml' and source_type == SourceType.UNKNOWN and self.env_vars.get('GIT_BRANCH_SRC', '').strip():
             return 'V8_CONF_CLEAN_DST'
@@ -144,28 +145,16 @@ class ConfigurationConverter(BaseConverter):
                 )
             dst = self.dst_path
             dst_is_server, dst_server, dst_name = parse_ib_reference(dst)
-            dst_looks_server = (
-                dst.lower().startswith('/s') or
-                'srvr=' in dst.lower() or
-                'ref=' in dst.lower()
-            )
-            if dst_looks_server and not (
-                dst_is_server and dst_server and dst_name
-            ):
+            if dst_is_server and not (dst_server and dst_name):
                 raise ValidationError(
                     f"Некорректная серверная ИБ в V8_DST_PATH: {dst}"
                 )
             if dst_is_server:
                 return
-            if dst.startswith('/F'):
-                if not Path(dst[2:]).exists() and Path(dst[2:]).suffix:
-                    raise ValidationError(
-                        f"Неверный путь к файловой ИБ: {dst}"
-                    )
-                return
-            if dst_path_obj.suffix:
+            _, _, file_path = parse_ib_reference(dst)
+            if not Path(file_path).exists() and Path(file_path).suffix:
                 raise ValidationError(
-                    f"V8_DST_PATH для {script_name} должен указывать на каталог ИБ или строку /F... или /S..., получено: {self.dst_path}"
+                    f"Неверный путь к файловой ИБ: {dst}"
                 )
         elif script_name == 'ib2dt':
             if dst_path_obj.suffix.lower() != '.dt':
@@ -399,8 +388,8 @@ class ConfigurationConverter(BaseConverter):
         # Проверяем доступность EDT инструмента
         if not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
-                "Установите EDT или укажите путь в переменной RING_TOOL/EDT_TOOL"
+                "EDT инструмент (1cedtcli) не найден. " +
+                "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
             )
         
         # Проверяем что temp_dir создана
@@ -590,6 +579,28 @@ class ConfigurationConverter(BaseConverter):
                 self.temp_manager.preserve_on_error()
             raise
     
+    def _import_xml_configuration_to_edt(self) -> int:
+        """Публикует только проверенный EDT-проект текущего импорта."""
+        source = Path(self.src_path)
+        if not (source / 'Configuration.xml').is_file():
+            raise ValidationError(f"Не найден Configuration.xml: {source}")
+        if not self.edt_tool.is_available():
+            raise ToolNotFoundError("EDT CLI не найден. Укажите EDTCLI_TOOL")
+        assert self.temp_dir is not None
+        self.validate_cleanup()
+        output = Path(self.dst_path)
+        self._validate_export_path(output)
+        project = self.temp_dir / f'edt_result_{uuid4().hex}'
+        result = self.edt_tool.import_configuration_files_to_edt_project(
+            xml_source_path=source, edt_project_path=project,
+            workspace_path=self.temp_dir / 'edt_ws', entity_type="конфигурации",
+        )
+        if result != 0 or not (project / '.project').is_file() or not (project / 'src').is_dir():
+            raise ToolExecutionError(f"Проект EDT текущего запуска не создан: {output}", temp_dir=self.temp_dir)
+        self._publish_directory(project, output, 'V8_CONF_CLEAN_DST')
+        self.log_success(f"Конфигурация выгружена в EDT: {output}")
+        return 0
+
     def _convert_from_xml(self) -> int:
         """
         Конвертирует конфигурацию из XML файлов в CF файл.
@@ -600,6 +611,8 @@ class ConfigurationConverter(BaseConverter):
             int: Код возврата (0 - успех, 1 - ошибка)
         """
         script_name = self.env_vars.get('ScriptName', '').lower()
+        if script_name == 'conf2edt':
+            return self._import_xml_configuration_to_edt()
         if script_name == 'conf2ib':
             self.log_info("Конвертация XML -> IB")
             self.report_progress("Конвертация XML -> IB", 0)
@@ -904,8 +917,8 @@ class ConfigurationConverter(BaseConverter):
                 ib_dir = self._get_file_ib_path_from_value(self.src_path)
                 if not self.edt_tool.is_available():
                     raise ToolNotFoundError(
-                        "EDT инструмент (1cedtcli/ring) не найден. " +
-                        "Установите EDT или укажите путь в переменной RING_TOOL/EDTCLI_TOOL"
+                        "EDT инструмент (1cedtcli) не найден. " +
+                        "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
                     )
                 self.start_stage("Этап 1/2: Выгрузка конфигурации из ИБ в XML...")
                 self.report_progress("Выгрузка IB -> XML", 40)
@@ -1035,8 +1048,8 @@ class ConfigurationConverter(BaseConverter):
 
         if target_format == "EDT" and not self.edt_tool.is_available():
             raise ToolNotFoundError(
-                "EDT инструмент (1cedtcli/ring) не найден. " +
-                "Установите EDT или укажите путь в переменной RING_TOOL/EDTCLI_TOOL"
+                "EDT инструмент (1cedtcli) не найден. " +
+                "Установите EDT или укажите путь в переменной EDTCLI_TOOL"
             )
         
         # Проверяем что temp_dir создана

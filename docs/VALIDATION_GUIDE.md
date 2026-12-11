@@ -1,6 +1,6 @@
 # Руководство по валидации EDT-проектов
 
-`ValidationConverter` проверяет структуру EDT-проекта, запускает валидацию через `1cedtcli` или `ring` и сохраняет отчет в формате TSV.
+`ValidationConverter` проверяет структуру EDT-проекта, запускает валидацию через `1cedtcli` и сохраняет отчет в формате TSV.
 
 ## Содержание
 
@@ -14,7 +14,7 @@
 
 ## Возможности
 
-- ✅ Автоматический поиск EDT инструментов (1cedtcli приоритетнее ring)
+- ✅ Автоматический поиск EDT инструментов (1cedtcli)
 - ✅ Поддержка обеих структур EDT проектов (старая и новая)
 - ✅ Генерация отчета валидации в текстовом формате (TSV)
 - ✅ Подсчет проблем по уровням (Критические, Значительные, Незначительные, Тривиальные)
@@ -33,12 +33,10 @@
 
 2. **EDT инструменты** (один из):
    - 1C:EDT (1cedtcli.exe) - рекомендуется
-   - ring - альтернатива
 
 ### Опциональные
 
 - Переменная окружения `EDTCLI_TOOL` с путем к 1cedtcli.exe
-- Переменная окружения `RING_TOOL` с путем к ring.bat
 
 ## Быстрый старт
 
@@ -81,13 +79,11 @@
 
 ```bash
 # Версия EDT (опционально)
-V8_EDT_VERSION=2024.2
+V8_EDT_VERSION=2026.2.2
 
 # Путь к 1cedtcli.exe (опционально, если не в PATH)
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 
-# Путь к ring.bat (опционально, используется если 1cedtcli не найден)
-RING_TOOL=C:\Users\User\AppData\Local\Programs\ring\ring.bat
 
 # Временная директория (опционально)
 V8_TEMP=f:\temp\1c
@@ -105,8 +101,8 @@ V8_SRC_PATH=f:\Projects\MyEDTProject
 V8_DST_PATH=f:\Reports\validation_report.txt
 
 # Опциональные параметры
-V8_EDT_VERSION=2024.2
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+V8_EDT_VERSION=2026.2.2
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 ## Примеры использования
@@ -161,18 +157,8 @@ V8_DST_PATH=f:\Reports\extension_validation.txt
 ScriptName=edt-validate
 V8_SRC_PATH=f:\Projects\MyProject
 V8_DST_PATH=f:\Reports
-V8_EDT_VERSION=2023.3
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2023.3\1cedtcli.exe
-```
-
-### Пример 4: Валидация с использованием ring
-
-```bash
-ScriptName=edt-validate
-V8_SRC_PATH=f:\Projects\MyProject
-V8_DST_PATH=f:\Reports
-RING_TOOL=C:\Users\User\AppData\Local\Programs\ring\ring.bat
-V8_EDT_VERSION=2024.2
+V8_EDT_VERSION=2026.2.2
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 ## Формат отчета
@@ -244,16 +230,15 @@ V8_EDT_VERSION=2024.2
 **Ошибка:**
 ```
 [ОШИБКА] Инструмент не найден: EDT инструмент не найден.
-Установите ring или 1C:EDT, либо укажите путь в переменных:
+Установите 1C:EDT, либо укажите путь в переменных:
   - EDTCLI_TOOL - путь к 1cedtcli.exe (рекомендуется)
-  - RING_TOOL - путь к ring.bat
 ```
 
 **Решение:**
-1. Установите 1C:EDT или ring
+1. Установите 1C:EDT
 2. Укажите путь к инструменту в .env файле:
    ```bash
-   EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+   EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
    ```
 
 ### Проблема: Источник не является EDT проектом

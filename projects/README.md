@@ -11,7 +11,7 @@ projects/
     └── project.env          # Настройки конкретного проекта
 ```
 
-Все `.env`-файлы из корня `projects/` загружаются как базовые. Затем к ним применяются файлы выбранного проекта, поэтому проектные значения переопределяют общие.
+Все `.env`-файлы из корня `projects/` загружаются как базовые. Каждый параметр на этом уровне допускается только в одном файле, включая случаи с одинаковыми значениями. При повторении ключа GUI показывает предупреждение, а запуск через GUI или CLI останавливается. Затем к ним применяются файлы выбранного проекта, поэтому проектные значения переопределяют общие.
 
 ## Создание проекта
 
@@ -27,7 +27,7 @@ projects/
    V8_VERSION=8.5.1.1522
    V8_TOOL="C:\Program Files\1cv8\8.5.1.1522\bin\1cv8.exe"
    IBCMD_TOOL="C:\Program Files\1cv8\8.5.1.1522\bin\ibcmd.exe"
-   EDTCLI_TOOL="C:\Program Files\1C\1CE\components\1c-edt-2025.2.3\1cedtcli.exe"
+   EDTCLI_TOOL="C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe"
    V8_TEMP=C:\Temp\1c-convert-kit
    ```
 
@@ -160,7 +160,7 @@ V8_IB_UPDATE=1
 Через GUI:
 
 ```powershell
-python src\gui\main.py
+python -m src.gui.main
 ```
 
 Также можно использовать `run_gui.cmd` или `run_gui.sh` из корня репозитория.
@@ -178,3 +178,8 @@ python src\core\convert.py --env projects\МойПроект --output F:\NewOutp
 ```
 
 Файлы читаются с поддержкой `utf-8-sig`, `utf-8` и `cp1251`; комментарии и значения в кавычках поддерживаются. Дополнительное описание возможностей и архитектуры см. в [основном README](../README.md).
+
+
+### Выгрузка CFE через ibcmd
+
+Для `ext2xml` и `ext2edt` можно задать `V8_CONVERT_TOOL=ibcmd`. Для серверной служебной ИБ укажите явную привязку к СУБД. Например, `V8_BASE_IB=/Scluster/Demo`, `V8_BASE_IB_DB_REF=/Scluster/Demo`, `V8_BASE_IB_DB_SERVER=sql-host` и `V8_BASE_IB_DB_NAME=DemoSQL`. Тип СУБД и её учётные данные задаются через `V8_DB_SRV_*`, пользователь 1С через `V8_IB_USER` и `V8_IB_PWD`. Загрузка CFE и выгрузка XML используют это подключение. Ошибка ibcmd останавливает выбранный маршрут. Для файловой `V8_BASE_IB` параметры привязки к СУБД не требуются.

@@ -125,7 +125,7 @@
 - Конвертация серверной ИБ в EDT через ScriptName=conf2edt (без IBCMD)
 - Этапы:
   - ИБ → XML: выгрузка через 1cv8.exe DESIGNER в временный каталог
-  - XML → EDT: импорт в EDT проект через 1cedtcli/ring, workspace создаётся автоматически
+  - XML → EDT: импорт в EDT проект через 1cedtcli, workspace создаётся автоматически
 - Проверки:
   - В выходном проекте присутствуют `.project`, `DT-INF`, `src`
   - Имя каталога проекта соответствует Ref серверной базы
@@ -202,7 +202,7 @@
 - Конвертация серверной ИБ в EDT через ScriptName=conf2edt с использованием IBCMD
 - Этапы:
   - ИБ → XML: выгрузка через IBCMD в временный каталог
-  - XML → EDT: импорт в EDT проект через 1cedtcli/ring, workspace создаётся автоматически
+  - XML → EDT: импорт в EDT проект через 1cedtcli, workspace создаётся автоматически
 - Проверки:
   - В выходном проекте присутствуют `.project`, `DT-INF`, `src`
   - Имя каталога проекта соответствует Ref серверной базы
@@ -219,14 +219,14 @@
 
 ### Обязательные инструменты:
 - **1C:Enterprise** (1cv8.exe) - версия 8.3.27.1989 или выше
-- **1C:EDT** (1cedtcli.exe) - версия 2025.1.5 или выше
+- **1C:EDT** (1cedtcli.exe) - версия 2026.2.2 или выше
 - **Python** 3.8+ с установленным pytest
 
 ### Настройка путей:
 Отредактируйте `tests/fixtures/base_test.env` и укажите корректные пути к инструментам:
 ```env
 V8_TOOL="C:\Program Files\1cv8\8.3.27.1989\bin\1cv8.exe"
-EDTCLI_TOOL="f:\1C\Projects\EDT\installations\1C_EDT 2025.1\1cedt\1cedtcli.exe"
+EDTCLI_TOOL="f:\1C\Projects\EDT\installations\1C_EDT 2026.2.2\1cedt\1cedtcli.exe"
 ```
 
 ### Параметры для серверной ИБ:
@@ -333,3 +333,15 @@ pytest tests/integration/test_convert_integration.py::TestConversionIntegration:
 - Тесты используют модуль `src/core/convert.py`
 - Конфигурационные файлы находятся в `tests/fixtures/`
 - Логи конвертации выводятся в консоль при использовании флага `-s`
+
+## Серверные тесты P2 с записью
+
+`test_cfe_export_server_real` загружает тестовую конфигурацию в ИБ. По умолчанию эти проверки пропускаются. Они не читают проекты из `projects/`. Для запуска подготовьте отдельный `.env` вне `projects/`, например на основе `tests/fixtures/server_test.env.template`, укажите выделенную тестовую ИБ и явно разрешите запись:
+
+```powershell
+$env:CONVERT_KIT_SERVER_TEST_ENV = 'F:\Tests\convert-kit-server.env'
+$env:CONVERT_KIT_ALLOW_SERVER_WRITE = '1'
+python -m pytest tests/integration/test_p2_conversion.py::test_cfe_export_server_real -v
+```
+
+Из `tests/fixtures/base_test.env` берутся только пути и версии инструментов. Всё подключение задаётся отдельным тестовым файлом, включая `V8_DB_SRV_DBMS`, `V8_DB_SRV_USR` и `V8_DB_SRV_PWD`; настройки ИБ из общего файла не наследуются. Его `V8_DST_PATH` — серверная ИБ для загрузки тестовой конфигурации, `V8_IB_SERVER` / `V8_IB_NAME` — сервер СУБД и имя базы СУБД для ibcmd. Учётные данные храните только в локальном `.env`.

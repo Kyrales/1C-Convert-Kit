@@ -34,9 +34,8 @@
 - `V8_TOOL` - путь к 1cv8.exe
 - `V8_VERSION` - версия платформы 1С (по умолчанию `8.3.27.1989`)
 - `IBCMD_TOOL` - путь к ibcmd.exe
-- `RING_TOOL` - путь к ring.bat
 - `EDTCLI_TOOL` - путь к 1cedtcli.exe
-- `V8_EDT_VERSION` - версия EDT (по умолчанию `2025.1.5`)
+- `V8_EDT_VERSION` - версия EDT для поиска (пример: `2026.2.2`)
 - `V8_TEMP` - директория для временных файлов
 
 ## Примеры использования
@@ -86,7 +85,7 @@ V8_DST_PATH=C:/Projects/MyConfiguration
 ## Последовательность конвертации
 
 ### EDT → CF
-1. Экспорт EDT проекта в XML (через 1cedtcli/ring)
+1. Экспорт EDT проекта в XML (через 1cedtcli)
 2. Создание временной информационной базы
 3. Загрузка конфигурации из XML в ИБ
 4. Выгрузка конфигурации из ИБ в CF файл
@@ -100,13 +99,13 @@ V8_DST_PATH=C:/Projects/MyConfiguration
 1. Выгрузка конфигурации из ИБ в CF файл
 
 ### EDT → XML
-1. Экспорт EDT проекта в XML (через 1cedtcli/ring)
+1. Экспорт EDT проекта в XML (через 1cedtcli)
 
 ### CF → EDT
 1. Создание временной информационной базы
 2. Загрузка конфигурации из CF в ИБ
 3. Выгрузка конфигурации из ИБ в XML
-4. Импорт XML в EDT проект (через 1cedtcli/ring)
+4. Импорт XML в EDT проект (через 1cedtcli)
 
 ## Особенности
 
@@ -202,7 +201,7 @@ python src/core/convert.py --env projects/MyProject/project.env --output C:/Outp
 
 1. Запустите GUI приложение:
    ```bash
-   python src/gui/main.py
+   python -m src.gui.main
    # или
    run_gui.cmd  # Windows
    ./run_gui.sh # Linux/Mac

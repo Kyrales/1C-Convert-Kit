@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from .project_scanner import GroupDict, ProjectDict, TreeIndex, TreeItem
 
 from .sg_import import sg
-from ..core.convert import load_env_file, merge_env_files, project_env_file, validate_project_cleanup
+from ..core.convert import load_env_file, load_base_env, merge_env_files, project_env_file, validate_project_cleanup
 from converters.base.converter import ValidationError
 from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DIR, SCRIPT_DIR, VERSION
 from .conversion_runner import ConversionRunner
@@ -398,31 +398,14 @@ class CyberpunkGUI:
         details_data: list[list[str]] = []
 
         try:
-            env_files = []
-            base_env_name = None
-            base_env_files = [file for file in PROJECTS_DIR.glob("*.env") if file.is_file()]
-            if base_env_files:
-                base_env_path = base_env_files[0]
-                env_files.append(str(base_env_path))
-                base_env_name = base_env_path.name
-
-            env_files.append(project_env_path)
-            base_params: dict[str, str] = {}
-            project_params: dict[str, str] = {}
-
-            for env_file in env_files:
-                env_vars = load_env_file(env_file, silent=True)
-                if env_vars:
-                    source_name = Path(env_file).name
-                    if source_name == base_env_name:
-                        base_params = env_vars.copy()
-                    else:
-                        project_params = env_vars.copy()
+            base_params, base_sources = load_base_env(PROJECTS_DIR, silent=True)
+            base_env_name = ', '.join(sorted({path.name for path in base_sources.values()}))
+            project_params = load_env_file(project_env_path, silent=True) or {}
 
             if "ScriptName" in project_params:
                 value = project_params["ScriptName"]
                 if "ScriptName" in base_params and base_params["ScriptName"] != value:
-                    value = f"{value} (в {base_env_name} = {base_params['ScriptName']})"
+                    value = f"{value} (в {base_sources['ScriptName'].name} = {base_params['ScriptName']})"
                 description = self._get_param_description("ScriptName", script_name)
                 marker = self._get_category_marker(self._get_param_category("ScriptName", script_name))
                 details_data.append([marker, "ScriptName", value, description])
@@ -431,7 +414,7 @@ class CyberpunkGUI:
                 if param == "ScriptName":
                     continue
                 if param in base_params and base_params[param] != value:
-                    value = f"{value} (в {base_env_name} = {base_params[param]})"
+                    value = f"{value} (в {base_sources[param].name} = {base_params[param]})"
                 description = self._get_param_description(param, script_name)
                 marker = self._get_category_marker(self._get_param_category(param, script_name))
                 details_data.append([marker, param, value, description])
@@ -442,7 +425,7 @@ class CyberpunkGUI:
                         continue
                     description = self._get_param_description(param, script_name)
                     marker = self._get_category_marker(self._get_param_category(param, script_name))
-                    details_data.append([marker, f"{param} ({base_env_name})", value, description])
+                    details_data.append([marker, f"{param} ({base_sources[param].name})", value, description])
         except Exception as error:
             details_data.append(["", "Ошибка", f"Не удалось прочитать файлы: {error}", ""])
 
@@ -591,7 +574,14 @@ class CyberpunkGUI:
             return
 
         script_lower = project["script"].lower()
-        if "2cf" in script_lower or "2cfe" in script_lower:
+        if script_lower == 'ib2dt':
+            new_path = sg.popup_get_file(
+                "Выберите файл выгрузки ИБ", save_as=True, default_extension='.dt',
+                file_types=(("DT Files", "*.dt"),), background_color=COLORS["bg"], text_color=COLORS["text"],
+            )
+            if new_path and not Path(new_path).suffix:
+                new_path += '.dt'
+        elif "2cf" in script_lower or "2cfe" in script_lower:
             new_path = sg.popup_get_file(  # type: ignore[attr-defined]
                 "Выберите файл для сохранения",
                 save_as=True,
@@ -627,6 +617,11 @@ class CyberpunkGUI:
         thread = getattr(self, "conversion_thread", None)
         if thread is not None and thread.is_alive():
             sg.popup("Уже выполняется конвертация", background_color=COLORS["bg"], text_color=COLORS["warning"])
+            return
+        try:
+            load_base_env(PROJECTS_DIR, silent=True)
+        except (OSError, ValueError) as error:
+            sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
             return
         selected_items = self._get_selected_items()
         if not selected_items:
@@ -979,9 +974,8 @@ class CyberpunkGUI:
         return result
 
     def _validate_project_cleanup(self, params: dict[str, str]) -> None:
-        base_files = [path for path in PROJECTS_DIR.glob("*.env") if path.is_file()]
-        base = merge_env_files([str(base_files[0])], silent=True) if base_files else {}
-        validate_project_cleanup({**(base or {}), **params}, SCRIPT_DIR)
+        base, _ = load_base_env(PROJECTS_DIR, silent=True)
+        validate_project_cleanup({**base, **params}, SCRIPT_DIR)
 
     def _replace_project_env(
         self, old_env: Path, folder: Path, filename: str, params: dict[str, str],

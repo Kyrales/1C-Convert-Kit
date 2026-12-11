@@ -7,7 +7,7 @@
 ```text
 tests/
 ├── unit/          # Быстрые тесты без внешних инструментов 1С
-├── integration/   # Сценарии с 1cv8.exe, ibcmd.exe и 1cedtcli/ring
+├── integration/   # Сценарии с 1cv8.exe, ibcmd.exe и 1cedtcli
 ├── fixtures/      # EDT-, XML-, CF-, CFE- и EPF-фикстуры, тестовые .env
 ├── run_tests.cmd  # Запуск в Windows
 └── run_tests.sh   # Запуск в Linux

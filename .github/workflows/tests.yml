@@ -25,5 +25,5 @@ jobs:
           sudo apt-get install -y xvfb xauth
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run unit tests
+      - name: Run unit and real GUI startup tests
         run: xvfb-run -a python -m pytest tests/unit/ --tb=short

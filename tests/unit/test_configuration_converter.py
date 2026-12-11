@@ -247,3 +247,179 @@ def test_explicit_file_reference_keeps_unc_and_posix_root():
     raw = r'C:\exports\project;Ref=backup'
     assert parse_ib_reference(raw) == (False, '', raw)
     assert parse_ib_reference(f'File="{raw}";') == (False, '', raw)
+
+
+
+def test_conf2edt_xml_checks_current_project_before_publication(tmp_path, monkeypatch):
+    source = tmp_path / 'xml'
+    source.mkdir()
+    (source / 'Configuration.xml').write_text('<Configuration/>')
+    output = tmp_path / 'result'
+    output.mkdir()
+    (output / '.project').write_text('old')
+    (output / 'src').mkdir()
+    (output / 'unrelated.txt').write_text('keep')
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2edt', 'V8_SRC_PATH': str(source),
+        'V8_DST_PATH': str(output), 'V8_TEMP_AFTER_CLEAN': '0',
+    }, silent=True)
+    converter.temp_dir = tmp_path / 'work'
+    converter.temp_dir.mkdir()
+    monkeypatch.setattr(converter.edt_tool, 'is_available', lambda: True)
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', lambda **kwargs: 0)
+    import pytest
+    with pytest.raises(Exception):
+        converter._convert_from_xml()
+    assert (output / '.project').read_text() == 'old'
+    def import_project(**kwargs):
+        project = kwargs['edt_project_path']
+        project.mkdir(parents=True, exist_ok=True)
+        (project / '.project').write_text('fresh')
+        (project / 'src').mkdir()
+        (project / 'src/Object.mdo').write_text('object')
+        return 0
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', import_project)
+    assert converter._convert_from_xml() == 0
+    assert (output / '.project').read_text() == 'fresh'
+    assert (output / 'src/Object.mdo').is_file()
+    assert (output / 'unrelated.txt').read_text() == 'keep'
+
+
+
+def test_conf2edt_xml_cleanup_rejects_source_overlap(tmp_path, monkeypatch):
+    import pytest
+    source = tmp_path / 'xml'
+    source.mkdir()
+    marker = source / 'Configuration.xml'
+    marker.write_text('<Configuration/>')
+    for destination in (source, tmp_path):
+        converter = ConfigurationConverter({
+            'ScriptName': 'conf2edt', 'V8_SRC_PATH': str(source),
+            'V8_DST_PATH': str(destination), 'V8_CONF_CLEAN_DST': '1',
+        }, silent=True)
+        converter.temp_dir = tmp_path / 'work'
+        monkeypatch.setattr(converter.edt_tool, 'is_available', lambda: True)
+        with pytest.raises(Exception):
+            converter._convert_from_xml()
+        assert marker.is_file()
+
+
+
+def test_publish_failure_preserves_previous_project(tmp_path, monkeypatch):
+    import shutil
+    import pytest
+    output = tmp_path / 'output'
+    output.mkdir()
+    (output / 'old.txt').write_text('old')
+    fresh = tmp_path / 'fresh'
+    fresh.mkdir()
+    (fresh / 'new.txt').write_text('new')
+    converter = ConfigurationConverter({'V8_DST_PATH': str(output), 'V8_CONF_CLEAN_DST': '1'}, silent=True)
+    monkeypatch.setattr(converter, '_check_cleanup', lambda *args: None)
+    def fail(*args, **kwargs):
+        raise OSError('disk error')
+    monkeypatch.setattr(shutil, 'copytree', fail)
+    with pytest.raises(OSError):
+        converter._publish_directory(fresh, output, 'V8_CONF_CLEAN_DST')
+    assert (output / 'old.txt').read_text() == 'old'
+
+
+def test_clean_publish_replaces_file_directory_collision(tmp_path, monkeypatch):
+    output = tmp_path / 'output'
+    output.mkdir()
+    (output / 'src').write_text('old file')
+    fresh = tmp_path / 'fresh'
+    (fresh / 'src').mkdir(parents=True)
+    (fresh / 'src/object.mdo').touch()
+    converter = ConfigurationConverter({'V8_DST_PATH': str(output), 'V8_CONF_CLEAN_DST': '1'}, silent=True)
+    monkeypatch.setattr(converter, '_check_cleanup', lambda *args: None)
+    converter._publish_directory(fresh, output, 'V8_CONF_CLEAN_DST')
+    assert (output / 'src/object.mdo').is_file()
+
+
+
+def test_publish_into_current_directory_preserves_cwd(tmp_path, monkeypatch):
+    output = tmp_path / 'output'
+    output.mkdir()
+    generated = tmp_path / 'generated'
+    (generated / 'src').mkdir(parents=True)
+    (generated / 'src/new.mdo').write_text('new')
+    (output / 'keep.txt').write_text('keep')
+    monkeypatch.chdir(output)
+    converter = ConfigurationConverter({}, silent=True)
+    converter._publish_directory(generated, Path('.'))
+    assert Path.cwd() == output
+    assert (output / 'src/new.mdo').read_text() == 'new'
+    assert (output / 'keep.txt').read_text() == 'keep'
+    assert not list(output.rglob('.convert-*'))
+
+
+def test_current_directory_publication_rolls_back(tmp_path, monkeypatch):
+    import shutil
+    import pytest
+    output = tmp_path / 'output'
+    output.mkdir()
+    generated = tmp_path / 'generated'
+    generated.mkdir()
+    for name in ('a', 'b'):
+        (output / name).write_text('old')
+        (generated / name).write_text('new')
+    copy = shutil.copy2
+    def fail_second(source, target):
+        if source.name == 'b':
+            raise OSError('disk failure')
+        return copy(source, target)
+    monkeypatch.setattr(shutil, 'copy2', fail_second)
+    monkeypatch.chdir(output)
+    converter = ConfigurationConverter({}, silent=True)
+    with pytest.raises(OSError):
+        converter._publish_directory(generated, Path('.'))
+    assert all((output / name).read_text() == 'old' for name in ('a', 'b'))
+
+
+
+def test_publication_cancellation_rolls_back(tmp_path, monkeypatch):
+    import sys
+    import pytest
+    output = tmp_path / 'output'
+    output.mkdir()
+    generated = tmp_path / 'generated'
+    generated.mkdir()
+    for name in ('a', 'b'):
+        (output / name).write_text('old')
+        (generated / name).write_text('new')
+    converter = ConfigurationConverter({}, silent=True)
+    calls = []
+    def cancel():
+        calls.append(1)
+        if len(calls) == 5:
+            assert (output / 'a').read_text() == 'new'
+            raise RuntimeError('cancelled')
+    from src.converters.base.converter import BaseConverter
+    monkeypatch.setattr(sys.modules[BaseConverter.__module__], 'check_conversion_cancelled', cancel)
+    with pytest.raises(RuntimeError, match='cancelled'):
+        converter._publish_directory(generated, output)
+    assert all((output / name).read_text() == 'old' for name in ('a', 'b'))
+
+
+def test_failed_publish_and_restore_retains_backup(tmp_path, monkeypatch):
+    import pytest
+    output = tmp_path / 'output'
+    output.mkdir()
+    (output / 'old.txt').write_text('old')
+    generated = tmp_path / 'generated'
+    generated.mkdir()
+    (generated / 'new.txt').touch()
+    converter = ConfigurationConverter({'V8_CONF_CLEAN_DST': '1'}, silent=True)
+    monkeypatch.setattr(converter, '_check_cleanup', lambda *args: None)
+    rename = Path.rename
+    def fail(source, target):
+        if source.name in ('candidate', 'previous'):
+            output.mkdir(exist_ok=True)
+            raise PermissionError('blocked')
+        return rename(source, target)
+    monkeypatch.setattr(Path, 'rename', fail)
+    with pytest.raises(PermissionError):
+        converter._publish_directory(generated, output, 'V8_CONF_CLEAN_DST')
+    backups = list(tmp_path.glob('.convert-publish-*/previous/old.txt'))
+    assert len(backups) == 1 and backups[0].read_text() == 'old'

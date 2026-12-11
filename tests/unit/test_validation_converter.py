@@ -335,3 +335,83 @@ class TestValidationConverterStructureCheck:
             
             # Не должно быть исключений
             converter._validate_edt_structure(src_path)
+
+
+@pytest.mark.parametrize('directory', [False, True])
+@pytest.mark.parametrize('old', [False, True])
+@pytest.mark.parametrize('generated,code', [(None, 0), ('', 0), ('fresh', 0), ('partial', 1)])
+def test_validation_publishes_only_current_report(tmp_path, monkeypatch, old, generated, code, directory):
+    import sys
+    from types import SimpleNamespace
+    report = tmp_path / ('validation_report.txt' if directory else 'report.txt')
+    if old:
+        report.write_text('old', encoding='utf-8')
+    converter = ValidationConverter({'V8_SRC_PATH': str(tmp_path), 'V8_DST_PATH': str(tmp_path if directory else report)}, silent=True)
+    converter.temp_dir = tmp_path
+    monkeypatch.setattr(converter, '_validate_edt_structure', lambda path: None)
+    monkeypatch.setattr(converter, '_find_edt_tool', lambda: ('edtcli', 'cli'))
+    monkeypatch.setattr(converter, '_parse_validation_report', lambda path: None)
+    warnings = []
+    monkeypatch.setattr(converter, 'log_warning', warnings.append)
+    def run(cmd, **kwargs):
+        output = Path(cmd[cmd.index('--file') + 1])
+        if generated is not None:
+            output.write_text(generated, encoding='utf-8')
+        return SimpleNamespace(returncode=code, stderr='')
+    monkeypatch.setattr(sys.modules[ValidationConverter.__module__], 'run_tool', run)
+    if generated is None and code == 0:
+        with pytest.raises(Exception):
+            converter._do_convert()
+    else:
+        assert converter._do_convert() == (0 if code == 0 else 1)
+    if generated is not None and code == 0:
+        assert report.read_text(encoding='utf-8') == generated
+    elif old:
+        assert report.read_text(encoding='utf-8') == 'old'
+    else:
+        assert not report.exists()
+    retained = list(tmp_path.glob('.edt-report-*/*'))
+    if code != 0 and generated is not None:
+        assert len(retained) == 1
+        assert retained[0].read_text(encoding='utf-8') == generated
+        assert any(str(retained[0]) in message for message in warnings)
+    else:
+        assert retained == []
+
+
+def test_validation_counts_exact_severity(tmp_path, monkeypatch):
+    report = tmp_path / 'levels.tsv'
+    levels = ['Значительная', 'Незначительная', ' major ', 'MINOR', 'critical', 'Критическая', 'trivial', 'Тривиальная', 'not_major']
+    report.write_text(''.join(f'date\t{level}\tx\n' for level in levels), encoding='utf-8')
+    converter = ValidationConverter({}, silent=True)
+    messages = []
+    monkeypatch.setattr(converter, 'log_info', messages.append)
+    converter._parse_validation_report(report)
+    assert 'Найдено проблем: 8' in messages
+    for label in ('Критических', 'Значительных', 'Незначительных', 'Тривиальных'):
+        assert f'  {label}: 2' in messages
+
+
+
+def test_report_publication_failure_preserves_previous(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    report = tmp_path / 'report.txt'
+    report.write_text('old', encoding='utf-8')
+    converter = ValidationConverter({'V8_SRC_PATH': str(tmp_path), 'V8_DST_PATH': str(report)}, silent=True)
+    converter.temp_dir = tmp_path
+    monkeypatch.setattr(converter, '_validate_edt_structure', lambda path: None)
+    monkeypatch.setattr(converter, '_find_edt_tool', lambda: ('edtcli', 'cli'))
+    def run(cmd, **kwargs):
+        Path(cmd[cmd.index('--file') + 1]).write_text('fresh', encoding='utf-8')
+        return SimpleNamespace(returncode=0, stderr='')
+    monkeypatch.setattr(sys.modules[ValidationConverter.__module__], 'run_tool', run)
+    def fail(source, target):
+        raise PermissionError('publication refused')
+    monkeypatch.setattr(Path, 'replace', fail)
+    with pytest.raises(PermissionError):
+        converter._do_convert()
+    assert report.read_text(encoding='utf-8') == 'old'
+    retained = list(tmp_path.glob('.edt-report-*/*'))
+    assert len(retained) == 1
+    assert retained[0].read_text(encoding='utf-8') == 'fresh'

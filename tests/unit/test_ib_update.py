@@ -232,6 +232,9 @@ def test_ext2ib_loads_each_supported_source_into_existing_database(
         source.mkdir()
         marker = "Configuration.xml" if source_kind == "xml" else "DT-INF"
         (source / marker).write_text("stub", encoding="utf-8")
+        metadata = source / ('Configuration.xml' if source_kind == 'xml' else 'src/Configuration/Configuration.mdo')
+        metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata.write_text('<Configuration><ConfigurationExtensionPurpose>AddOn</ConfigurationExtensionPurpose></Configuration>', encoding='utf-8')
     target_ib = _file_ib(tmp_path / "target_ib")
     converter = ExtensionConverter(
         {

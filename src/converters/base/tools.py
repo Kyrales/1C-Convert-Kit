@@ -5,17 +5,49 @@
 """
 
 import subprocess
+import os
+import re
 from core.conversion_lock import run_tool
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, Optional, List, Tuple, TYPE_CHECKING
+from typing import Dict, Optional, List, Tuple, Mapping, TYPE_CHECKING
+import xml.etree.ElementTree as ET
 from uuid import uuid4
 
 if TYPE_CHECKING:
     import subprocess
 
-from .converter import Logger, ToolNotFoundError, ToolExecutionError
+from .converter import Logger, ToolNotFoundError, ToolExecutionError, ValidationError
 from .ib_utils import parse_ib_reference
+
+
+def find_edt_tool(env_vars: Mapping[str, str]) -> Optional[Tuple[str, Path]]:
+    """Общий поиск EDT CLI указанной версии."""
+    explicit = env_vars.get('EDTCLI_TOOL', '').strip().strip('"')
+    if explicit and Path(explicit).is_file():
+        return 'edtcli', Path(explicit)
+    version = env_vars.get('V8_EDT_VERSION', '').strip()
+    root = Path(os.environ.get('PROGRAMW6432') or os.environ.get('ProgramFiles', 'C:/Program Files'))
+    components = root / '1C' / '1CE' / 'components'
+    candidates = []
+    requested = tuple(int(part) for part in version.split('.')) if version else ()
+    for directory in components.glob('1c-edt-*'):
+        match = re.match(r'1c-edt-(\d+(?:\.\d+)*)(?:$|[^.\d])', directory.name)
+        if not match:
+            continue
+        installed = tuple(int(part) for part in match[1].split('.'))
+        if requested and installed[:len(requested)] != requested:
+            continue
+        tool = directory / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
+        if tool.is_file():
+            candidates.append((installed, str(tool), tool))
+    if candidates:
+        return 'edtcli', max(candidates)[2]
+    if version:
+        old = root / '1cv8' / version / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
+        if old.is_file():
+            return 'edtcli', old
+    return None
 
 
 def format_command_for_log(cmd: List[str]) -> str:
@@ -116,6 +148,9 @@ class ToolWrapper(ABC):
     def __init__(self, env_vars: Dict[str, str], logger: Logger):
         self.env_vars = env_vars
         self.logger = logger
+        if isinstance(logger, Logger):
+            logger.secrets.update(value for key, value in env_vars.items()
+                                  if value and ('PWD' in key.upper() or 'PASSWORD' in key.upper()))
         self.tool_path = None
     
     def _log_command(self, cmd: List[str]):
@@ -653,7 +688,8 @@ class V8ToolWrapper(ToolWrapper):
         self,
         ib_connection: str,
         output_dir: Path,
-        log_file: Path
+        log_file: Path,
+        extension_name: Optional[str] = None,
     ) -> int:
         """
         Выгружает конфигурацию в XML файлы.
@@ -686,6 +722,8 @@ class V8ToolWrapper(ToolWrapper):
             '/DumpConfigToFiles', str(output_dir)
         ]
         
+        if extension_name:
+            cmd.extend(['-Extension', extension_name])
         self._append_ib_credentials(cmd)
         self._log_command(cmd)
         
@@ -708,6 +746,8 @@ class V8ToolWrapper(ToolWrapper):
                         tool_output=error_msg
                     )
             
+            if result.returncode != 0:
+                raise ToolExecutionError("Ошибка Designer", tool_output=result.stderr or result.stdout)
             return result.returncode
             
         except subprocess.SubprocessError as e:
@@ -776,11 +816,32 @@ class V8ToolWrapper(ToolWrapper):
                         tool_output=error_msg
                     )
             
+            if result.returncode != 0:
+                raise ToolExecutionError("Ошибка Designer", tool_output=result.stderr or result.stdout)
             return result.returncode
             
         except subprocess.SubprocessError as e:
             raise ToolExecutionError(f"Ошибка запуска 1cv8.exe: {e}")
     
+    def dump_external_processor(self, ib_connection: str, source_file: Path, output_xml: Path, log_file: Path) -> int:
+        """Выгружает внешний объект в XML с сопутствующими файлами."""
+        if not self.is_available():
+            raise ToolNotFoundError("1cv8.exe не найден")
+        cmd = [str(self.tool_path), 'DESIGNER', '/IBConnectionString',
+               self._build_ib_connection_string(ib_connection), '/DisableStartupDialogs',
+               '/Out', str(log_file), '/DumpExternalDataProcessorOrReportToFiles', str(output_xml), str(source_file)]
+        self._append_ib_credentials(cmd)
+        self._log_command(cmd)
+        result = run_tool(cmd, capture_output=True, text=True, encoding='cp1251', errors='replace')
+        if log_file.is_file():
+            from .converter import ToolOutputParser
+            errors, _ = ToolOutputParser.parse_designer_log(log_file, self.logger)
+            if errors:
+                raise ToolExecutionError('\n'.join(errors))
+        if result.returncode != 0:
+            raise ToolExecutionError("Ошибка выгрузки внешнего объекта", tool_output=result.stderr or result.stdout)
+        return result.returncode
+
     def load_external_processor(
         self, 
         ib_connection: str, 
@@ -1401,6 +1462,7 @@ class IbcmdToolWrapper(ToolWrapper):
         cf_file: Path,
         extension_name: Optional[str] = None,
         use_server: Optional[bool] = None,
+        allow_fallback: bool = True,
     ) -> int:
         """
         Импортирует конфигурацию из CF файла в существующую ИБ (файловую или серверную).
@@ -1508,7 +1570,7 @@ class IbcmdToolWrapper(ToolWrapper):
             )
             
             if result.returncode != 0:
-                if ib_server and ib_name:
+                if allow_fallback and ib_server and ib_name:
                     # Fallback: DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
                     log_file = self.service_directory() / 'ibcmd_fallback_load_cf.log'
@@ -1609,91 +1671,15 @@ class IbcmdToolWrapper(ToolWrapper):
 
 class EdtToolWrapper(ToolWrapper):
     """
-    Обертка для работы с EDT инструментами (ring / edtcli).
+    Обертка для работы с EDT инструментами (1cedtcli).
     
     Предоставляет методы для экспорта EDT проектов в XML.
     """
     
-    use_ring: bool
-    use_edtcli: bool
-    
-    def __init__(self, env_vars: Dict[str, str], logger: Logger):
-        super().__init__(env_vars, logger)
-        self.use_ring = False
-        self.use_edtcli = False
-    
     def find_tool(self) -> Optional[Path]:
-        """
-        Находит 1cedtcli или ring  в системе.
-        
-        Returns:
-            Path или None: Путь к инструменту или None если не найден
-        """
-        # Сначала ищем edtcli (приоритет выше, так как более надежный)
-        edtcli_path = self._find_edtcli()
-        if edtcli_path:
-            self.use_edtcli = True
-            return edtcli_path
-        
-        # Затем ищем ring
-        ring_path = self._find_ring()
-        if ring_path:
-            self.use_ring = True
-            return ring_path
-        
-        return None
-    
-    def _find_ring(self) -> Optional[Path]:
-        """
-        Ищет ring.bat в PATH.
-        
-        Returns:
-            Path или None: Путь к ring.bat или None если не найден
-        """
-        # Проверяем переменную RING_TOOL
-        if 'RING_TOOL' in self.env_vars:
-            tool_path = Path(self.env_vars['RING_TOOL'].strip('"'))
-            if tool_path.exists():
-                return tool_path
-        
-        # Ищем в PATH
-        try:
-            result = run_tool(
-                ['where', 'ring.bat'],
-                capture_output=True,
-                text=True,
-                shell=True
-            )
-            if result.returncode == 0:
-                ring_path = Path(result.stdout.strip().split('\n')[0])
-                if ring_path.exists():
-                    return ring_path
-        except Exception:
-            pass
-        
-        return None
-    
-    def _find_edtcli(self) -> Optional[Path]:
-        """
-        Ищет 1cedtcli.exe.
-        
-        Returns:
-            Path или None: Путь к 1cedtcli.exe или None если не найден
-        """
-        # Проверяем переменную EDTCLI_TOOL
-        if 'EDTCLI_TOOL' in self.env_vars:
-            tool_path = Path(self.env_vars['EDTCLI_TOOL'].strip('"'))
-            if tool_path.exists():
-                return tool_path
-        
-        # Ищем по версии V8_EDT_VERSION
-        edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
-        default_path = Path(f"C:/Program Files/1cv8/{edt_version}/1cedtcli.exe")
-        if default_path.exists():
-            return default_path
-        
-        return None
-    
+        selected = find_edt_tool(self.env_vars)
+        return selected[1] if selected else None
+
     def execute(self, *args: str, **kwargs: str) -> subprocess.CompletedProcess[str]:
         """
         Выполняет команду EDT инструмента.
@@ -1706,7 +1692,7 @@ class EdtToolWrapper(ToolWrapper):
             CompletedProcess[str]: Результат выполнения команды
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         # Реализация будет добавлена позже
         raise NotImplementedError("Метод execute будет реализован в следующих задачах")
@@ -1733,7 +1719,7 @@ class EdtToolWrapper(ToolWrapper):
             ToolExecutionError: Если выполнение завершилось с ошибкой
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         self.logger.info(f"Экспорт EDT проекта в XML...")
         
@@ -1741,30 +1727,16 @@ class EdtToolWrapper(ToolWrapper):
         xml_output.mkdir(parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
         
-        if self.use_edtcli:
-            # Используем edtcli
-            # Команда: 1cedtcli.exe -data <workspace> -command export --project <project> --configuration-files <xml>
-            cmd = [
-                str(self.tool_path),
-                '-data', str(workspace),
-                '-command', 'export',
-                '--project', str(edt_project),
-                '--configuration-files', str(xml_output)
-            ]
-        elif self.use_ring:
-            # Используем ring
-            # Команда: ring.bat edt@<version> workspace export --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
-            cmd = [
-                str(self.tool_path),
-                f'edt@{edt_version}',
-                'workspace', 'export',
-                '--project', str(edt_project),
-                '--configuration-files', str(xml_output),
-                '--workspace-location', str(workspace)
-            ]
-        else:
-            raise ToolNotFoundError("EDT инструмент не определен")
+        # Используем edtcli
+        # Команда: 1cedtcli.exe -data <workspace> -command export --project <project> --configuration-files <xml>
+        cmd = [
+            str(self.tool_path),
+            '-data', str(workspace),
+            '-command', 'export',
+            '--project', str(edt_project),
+            '--configuration-files', str(xml_output)
+        ]
+
         
         # Выводим команду в режиме отладки
 
@@ -1780,7 +1752,6 @@ class EdtToolWrapper(ToolWrapper):
                 text=True,
                 encoding='cp1251',
                 errors='replace',
-                shell=self.use_ring  # ring.bat требует shell=True на Windows
             )
             
             if result.returncode != 0:
@@ -1813,7 +1784,8 @@ class EdtToolWrapper(ToolWrapper):
         edt_project_path: Path,
         workspace_path: Path,
         *,
-        entity_type: str = "конфигурации"
+        entity_type: str = "конфигурации",
+        platform_version: Optional[str] = None,
     ) -> int:
         """
         Импортирует XML файлы в EDT проект.
@@ -1832,7 +1804,7 @@ class EdtToolWrapper(ToolWrapper):
             ToolExecutionError: Если выполнение завершилось с ошибкой
         """
         if not self.is_available():
-            raise ToolNotFoundError("EDT инструмент (1cedtcli/ring) не найден в системе")
+            raise ToolNotFoundError("EDT инструмент (1cedtcli) не найден в системе")
         
         self.logger.info(f"Импорт {entity_type} в EDT проект...")
         
@@ -1840,31 +1812,20 @@ class EdtToolWrapper(ToolWrapper):
         workspace_path.mkdir(parents=True, exist_ok=True)
         
         # Формируем команду в зависимости от инструмента
-        if self.use_edtcli:
-            # Используем edtcli
-            # Команда: 1cedtcli.exe -data <workspace> -command import --project <project> --configuration-files <xml>
-            cmd = [
-                str(self.tool_path),
-                '-data', str(workspace_path),
-                '-command', 'import',
-                '--project', str(edt_project_path),
-                '--configuration-files', str(xml_source_path)
-            ]
-        elif self.use_ring:
-            # Используем ring
-            # Команда: ring.bat edt@<version> workspace import --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
-            cmd = [
-                str(self.tool_path),
-                f'edt@{edt_version}',
-                'workspace', 'import',
-                '--project', str(edt_project_path),
-                '--configuration-files', str(xml_source_path),
-                '--workspace-location', str(workspace_path)
-            ]
-        else:
-            raise ToolNotFoundError("EDT инструмент не определен")
+        # Используем edtcli
+        # Команда: 1cedtcli.exe -data <workspace> -command import --project <project> --configuration-files <xml>
+        cmd = [
+            str(self.tool_path),
+            '-data', str(workspace_path),
+            '-command', 'import',
+            '--project', str(edt_project_path),
+            '--configuration-files', str(xml_source_path)
+        ]
+
         
+        if platform_version:
+            cmd.extend(['--version', platform_version])
+
         # Выводим команду в режиме отладки
         self._log_command(cmd)
         
@@ -1875,7 +1836,6 @@ class EdtToolWrapper(ToolWrapper):
                 text=True,
                 encoding='cp1251',
                 errors='replace',
-                shell=self.use_ring  # ring.bat требует shell=True на Windows
             )
             
             if result.returncode != 0:
@@ -1907,7 +1867,8 @@ def prepare_base_infobase(
     temp_dir: Path,
     v8_tool: V8ToolWrapper,
     logger: Logger,
-    entity_type: str = "обработок/отчетов"
+    entity_type: str = "обработок/отчетов",
+    edt_tool: Optional[EdtToolWrapper] = None,
 ) -> str:
     """
     Подготавливает базовую ИБ для загрузки обработок/отчетов/расширений.
@@ -1949,7 +1910,6 @@ def prepare_base_infobase(
         if not is_server:
             base_ib_path = Path(base if base else base_ib)
             if not base_ib_path.exists():
-                from .converter import ValidationError
                 raise ValidationError(f"Базовая ИБ не найдена: {base_ib}")
         
         return ib_connection
@@ -1958,6 +1918,31 @@ def prepare_base_infobase(
     if base_config:
         logger.info(f"Создание ИБ с конфигурацией: {base_config}")
         
+        config_path = Path(base_config)
+        is_cf = config_path.is_file() and config_path.suffix.lower() == '.cf'
+        if not is_cf:
+            if (config_path / 'DT-INF').is_dir():
+                metadata = config_path / 'src/Configuration/Configuration.mdo'
+                if not metadata.is_file() or 'ConfigurationExtension' in metadata.read_text(encoding='utf-8'):
+                    raise ValidationError(f"Ожидается EDT-проект базовой конфигурации: {config_path}")
+                if edt_tool is None or not edt_tool.is_available():
+                    raise ToolNotFoundError("Для V8_BASE_CONFIG в формате EDT нужен EDTCLI_TOOL")
+                xml_path = temp_dir / 'base_configuration_xml'
+                result = edt_tool.export_to_xml(
+                    edt_project=config_path, xml_output=xml_path, workspace=temp_dir / 'base_configuration_ws',
+                )
+                if result != 0:
+                    raise ToolExecutionError("Ошибка экспорта базовой конфигурации EDT", temp_dir=temp_dir)
+                config_path = xml_path
+            metadata = config_path / 'Configuration.xml'
+            if not metadata.is_file():
+                raise ValidationError(f"V8_BASE_CONFIG должен содержать CF, XML или EDT конфигурации: {base_config}")
+            root = ET.parse(metadata).getroot()
+            if not any(node.tag.rsplit('}', 1)[-1] == 'Configuration' for node in root.iter()):
+                raise ValidationError(f"Ожидается XML базовой конфигурации: {metadata}")
+            if any(node.tag.rsplit('}', 1)[-1] == 'ConfigurationExtensionPurpose' for node in root.iter()):
+                raise ValidationError(f"Расширение не является базовой конфигурацией: {metadata}")
+
         # Проверяем доступность инструмента
         if not v8_tool.is_available():
             raise ToolNotFoundError(
@@ -1989,18 +1974,25 @@ def prepare_base_infobase(
         logger.info("Загрузка базовой конфигурации...")
         load_log_file = temp_dir / 'load_base_config.log'
         
-        result = v8_tool.load_config_from_files(
-            ib_connection=ib_connection,
-            xml_path=Path(base_config),
-            log_file=load_log_file
-        )
-        
+        if is_cf:
+            result = v8_tool.load_config_from_cf(
+                ib_connection=ib_connection, cf_file=config_path, log_file=load_log_file,
+            )
+        else:
+            result = v8_tool.load_config_from_files(
+                ib_connection=ib_connection, xml_path=config_path, log_file=load_log_file,
+            )
+
         if result != 0:
             raise ToolExecutionError(
                 "Ошибка при загрузке базовой конфигурации",
                 temp_dir=temp_dir
             )
         
+        result = v8_tool.update_database_configuration(ib_connection, temp_dir / 'update_base_config.log')
+        if result != 0:
+            raise ToolExecutionError("Ошибка применения базовой конфигурации", temp_dir=temp_dir)
+
         logger.success("Базовая ИБ создана и конфигурация загружена")
         return ib_connection
     

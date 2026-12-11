@@ -186,7 +186,7 @@ exit_code = tool.create_infobase_with_config(
 
 ### EdtToolWrapper
 
-Обёртка для работы с 1cedtcli/ring:
+Обёртка для работы с 1cedtcli:
 
 ```python
 from pathlib import Path
@@ -195,9 +195,8 @@ from converters.base.converter import Logger
 from converters.base.tools import EdtToolWrapper
 
 env_vars = {
-    'EDTCLI_TOOL': r'C:/Program Files/1C/1CE/components/1c-edt-2025.1.5/1cedtcli.exe',
-    'RING_TOOL': r'C:/Program Files/1C/1CE/components/1c-enterprise-ring-*/ring.bat',
-    'V8_EDT_VERSION': '2025.1.5'
+    'EDTCLI_TOOL': r'C:/Program Files/1C/1CE/components/1c-edt-2026.2.2/1cedtcli.exe',
+    'V8_EDT_VERSION': '2026.2.2'
 }
 
 logger = Logger()
@@ -277,9 +276,8 @@ class MyConverter(BaseConverter):
 - `V8_VERSION` - версия платформы 1С (по умолчанию `8.3.27.1989`)
 - `V8_TOOL` - путь к 1cv8.exe
 - `IBCMD_TOOL` - путь к ibcmd.exe
-- `RING_TOOL` - путь к ring.bat
 - `EDTCLI_TOOL` - путь к 1cedtcli.exe
-- `V8_EDT_VERSION` - версия EDT (по умолчанию `2025.1.5`)
+- `V8_EDT_VERSION` - версия EDT для поиска (пример: `2026.2.2`)
 
 ## Обработка ошибок
 

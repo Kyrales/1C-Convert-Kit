@@ -1,6 +1,6 @@
 # Валидатор EDT-проектов 1С
 
-`ValidationConverter` проверяет структуру EDT-проекта, запускает валидацию через `1cedtcli` или `ring` и сохраняет отчет TSV.
+`ValidationConverter` проверяет структуру EDT-проекта, запускает валидацию через `1cedtcli` и сохраняет отчет TSV.
 
 ## Параметры
 
@@ -13,7 +13,6 @@
 Необязательные:
 
 - `EDTCLI_TOOL` — путь к `1cedtcli.exe`
-- `RING_TOOL` — путь к `ring.bat`
 - `V8_EDT_VERSION` — версия EDT для поиска инструмента
 
 ## Что проверяется
@@ -25,7 +24,7 @@
 - каталог `src`;
 - метаданные конфигурации или расширения.
 
-Затем `1cedtcli` или `ring` записывает замечания в TSV-отчет. Конвертер подсчитывает проблемы по уровням и выводит критические замечания в лог.
+Затем `1cedtcli` записывает замечания в TSV-отчет. Конвертер подсчитывает проблемы по уровням и выводит критические замечания в лог.
 
 ## Пример
 
@@ -33,7 +32,7 @@
 ScriptName=edt-validate
 V8_SRC_PATH=C:\Projects\MyConfiguration
 V8_DST_PATH=C:\Reports\validation_report.txt
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2025.2.3\1cedtcli.exe
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 Запуск:
