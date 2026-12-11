@@ -185,14 +185,10 @@ class SourceDetector:
                         # Найден паттерн: файл.xml + каталог с именем файла
                         return SourceType.XML
         
-        # Вариант 2: Указан путь к самому XML файлу
+        # Отдельный XML может описывать объект без дополнительных файлов.
         if path_obj.is_file() and path_obj.suffix.lower() == '.xml':
-            # Проверяем наличие каталога с тем же именем рядом
-            xml_name = path_obj.stem
-            matching_dir = path_obj.parent / xml_name
-            if matching_dir.is_dir():
-                return SourceType.XML
-        
+            return SourceType.XML
+
         # Проверка на файловую ИБ
         if path_obj.is_dir() and (path_obj / '1cv8.1cd').exists():
             return SourceType.FILE_IB

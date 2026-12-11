@@ -6,6 +6,9 @@
 - XML -> EPF/ERF
 """
 
+import shutil
+import xml.etree.ElementTree as ET
+from uuid import uuid4
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple, Callable
 
@@ -81,6 +84,17 @@ class DataProcessorConverter(BaseConverter):
                 f"а не на конкретный файл. Получено: {self.dst_path}"
             )
     
+    def detect_source_type(self) -> SourceType:
+        source = Path(self.src_path)
+        if source.is_file() and source.suffix.lower() == '.xml':
+            return SourceType.XML
+        if source.is_dir() and not (source / 'DT-INF').exists():
+            if list(source.glob('*.xml')) or any(
+                (source / folder).is_dir() for folder in ('ExternalDataProcessors', 'ExternalReports')
+            ):
+                return SourceType.XML
+        return super().detect_source_type()
+
     def _do_convert(self) -> int:
         """
         Выполняет конвертацию обработок/отчетов.
@@ -147,42 +161,37 @@ class DataProcessorConverter(BaseConverter):
             list: Список кортежей (xml_file_path, output_extension, output_name)
         """
         files = []
-        
-        # Вариант 1: EDT структура (приоритетная проверка)
-        processors_dir = xml_path / 'ExternalDataProcessors'
-        reports_dir = xml_path / 'ExternalReports'
-        
-        has_edt_structure = processors_dir.exists() or reports_dir.exists()
-        
-        if has_edt_structure:
-            # Ищем обработки в ExternalDataProcessors
-            if processors_dir.exists():
-                for xml_file in processors_dir.glob('*.xml'):
-                    name = xml_file.stem
-                    files.append((xml_file, '.epf', name))
-                    self.log_info(f"Найдена обработка (EDT): {name}")
-            
-            # Ищем отчеты в ExternalReports
-            if reports_dir.exists():
-                for xml_file in reports_dir.glob('*.xml'):
-                    name = xml_file.stem
-                    files.append((xml_file, '.erf', name))
-                    self.log_info(f"Найден отчет (EDT): {name}")
+        if xml_path.is_file():
+            candidates = [xml_path]
         else:
-            # Вариант 2: Обычная XML структура
-            # Ищем все XML файлы в директории
-            for xml_file in xml_path.glob('*.xml'):
-                name = xml_file.stem
-                # Проверяем наличие каталога с таким же именем
-                matching_dir = xml_path / name
-                if matching_dir.is_dir():
-                    # По умолчанию считаем обработкой (.epf)
-                    # TODO: можно добавить определение типа по содержимому XML
-                    files.append((xml_file, '.epf', name))
-                    self.log_info(f"Найдена обработка (XML): {name}")
-        
+            candidates = sorted(xml_path.glob('*.xml'))
+            for folder in ('ExternalDataProcessors', 'ExternalReports'):
+                candidates.extend(sorted((xml_path / folder).glob('*.xml')))
+        for xml_file in candidates:
+            try:
+                root = ET.parse(xml_file).getroot()
+            except ET.ParseError as error:
+                raise ValidationError(f"Некорректный XML: {xml_file}") from error
+            objects = [node for node in root if node.tag.rsplit('}', 1)[-1] in ('ExternalDataProcessor', 'ExternalReport')]
+            if not objects:
+                if xml_path.is_file():
+                    raise ValidationError(f"XML не содержит внешнюю обработку или отчёт: {xml_file}")
+                continue
+            node = objects[0]
+            extension = '.erf' if node.tag.rsplit('}', 1)[-1] == 'ExternalReport' else '.epf'
+            if self.env_vars.get('ScriptName', '').lower() == 'dp2erf' and extension != '.erf':
+                continue
+            name = xml_file.stem
+            for prop in node:
+                if prop.tag.rsplit('}', 1)[-1] == 'Properties':
+                    for field in prop:
+                        if field.tag.rsplit('}', 1)[-1] == 'Name' and field.text:
+                            name = field.text
+            if name in ('.', '..') or any(char in name for char in '/\\:'):
+                raise ValidationError(f"Недопустимое имя внешнего объекта: {xml_file}")
+            files.append((xml_file, extension, name))
         return files
-    
+
     def _process_files_batch(
         self,
         processor_files: List[Tuple[Path, str, str]],
@@ -215,51 +224,20 @@ class DataProcessorConverter(BaseConverter):
             assert self.temp_dir is not None, "temp_dir должен быть инициализирован"
             log_file = self.temp_dir / f'load_{name}.log'
             
-            # Запоминаем время начала конвертации
-            import time
-            start_time = time.time()
-            
+            staging = self.temp_dir / f'object_{uuid4().hex}'
+            staging.mkdir()
             result = self.v8_tool.load_external_processor(
-                ib_connection=ib_connection,
-                xml_file=xml_file,
-                output_dir=output_dir,
-                log_file=log_file
+                ib_connection=ib_connection, xml_file=xml_file,
+                output_dir=staging, log_file=log_file,
             )
-            
-            if result != 0:
-                raise ToolExecutionError(
-                    f"Ошибка при конвертации {name}{extension}",
-                    temp_dir=self.temp_dir
-                )
-            
-            # Ищем файлы с нужным расширением, созданные/измененные после начала конвертации
-            created_files = []
-            if output_dir.exists():
-                for file in output_dir.glob(f"*{extension}"):
-                    if file.stat().st_mtime >= start_time:
-                        created_files.append(file)
-            
-            if not created_files:
-                # Файл не найден - возможно ошибка
-                expected_file = output_dir / f"{name}{extension}"
-                raise ToolExecutionError(
-                    f"Выходной файл не создан. Ожидался: {expected_file}",
-                    temp_dir=self.temp_dir
-                )
-            
-            # Файл найден
-            created_file = created_files[0]
-            self.log_success(f"Создан файл: {created_file}")
-            
-            # Если имя отличается от ожидаемого, выводим предупреждение
-            expected_file = output_dir / f"{name}{extension}"
-            if created_file.name != expected_file.name:
-                self.log_warning(
-                    f"Имя созданного файла отличается от ожидаемого:\n"
-                    f"  Ожидалось: {expected_file.name}\n"
-                    f"  Создано: {created_file.name}"
-                )
-            
+            created = staging / f'{name}{extension}'
+            if result != 0 or not created.is_file():
+                raise ToolExecutionError(f"Выходной файл не создан: {name}{extension}", temp_dir=self.temp_dir)
+            destination = output_dir / created.name
+            self._validate_export_path(destination)
+            shutil.copy2(created, destination)
+            self.log_success(f"Создан файл: {destination}")
+
             # Обновляем прогресс
             progress = progress_base + int((idx / total_files) * progress_span)
             self.report_progress(f"Обработано {idx}/{total_files}", progress)
@@ -327,8 +305,7 @@ class DataProcessorConverter(BaseConverter):
             processor_files = self._find_processor_files(temp_xml)
             
             if not processor_files:
-                self.log_warning("Не найдено обработок или отчетов для конвертации")
-                return 0
+                raise ValidationError(f"Не найдено подходящих обработок или отчётов: {self.src_path}")
             
             self.log_info(f"Найдено файлов для конвертации: {len(processor_files)}")
             
@@ -364,6 +341,9 @@ class DataProcessorConverter(BaseConverter):
         self.log_info("Конвертация XML -> EPF/ERF")
         self.report_progress("Конвертация XML -> EPF/ERF", 0)
         
+        processor_files = self._find_processor_files(Path(self.src_path))
+        if not processor_files:
+            raise ValidationError(f"Не найдено подходящих обработок или отчётов: {self.src_path}")
         try:
             # Этап 1: Подготовка базовой ИБ
             self.start_stage("Этап 1/2: Подготовка базовой ИБ...")
@@ -382,8 +362,7 @@ class DataProcessorConverter(BaseConverter):
             processor_files = self._find_processor_files(xml_path)
             
             if not processor_files:
-                self.log_warning("Не найдено обработок или отчетов для конвертации")
-                return 0
+                raise ValidationError(f"Не найдено подходящих обработок или отчётов: {self.src_path}")
             
             self.log_info(f"Найдено файлов для конвертации: {len(processor_files)}")
             

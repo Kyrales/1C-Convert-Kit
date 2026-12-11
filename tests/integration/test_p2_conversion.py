@@ -25,3 +25,20 @@ def test_conf2edt_real(tmp_path):
     assert (output / '.project').is_file()
     assert (output / 'src').is_dir()
     assert list((output / 'src').rglob('*.mdo'))
+
+
+def test_single_processor_xml_real(tmp_path):
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    values = load_env_file(str(settings), silent=True) or {}
+    if not Path(values.get('V8_TOOL', '')).is_file():
+        pytest.skip('Designer не настроен')
+    source = ROOT / 'tests/fixtures/epf/ТестоваяОбработка_xml/ТестоваяОбработка.xml'
+    output = tmp_path / 'output'
+    env = tmp_path / 'conversion.env'
+    env.write_text(
+        f'ScriptName=dp2epf\nV8_SRC_PATH={source}\nV8_DST_PATH={output}\n'
+        f'V8_TEMP={tmp_path / "work"}\nV8_BASE_IB=\nV8_BASE_CONFIG=\n', encoding='utf-8',
+    )
+    assert run_conversion([str(settings), str(env)]) == 0
+    result = output / 'ТестоваяОбработка.epf'
+    assert result.is_file() and result.stat().st_size > 0

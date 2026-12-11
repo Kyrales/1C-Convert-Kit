@@ -112,8 +112,8 @@ class TestDataProcessorConverter:
         processors_dir.mkdir()
         
         # Создаем тестовые XML файлы
-        (processors_dir / 'TestProcessor1.xml').write_text('test')
-        (processors_dir / 'TestProcessor2.xml').write_text('test')
+        (processors_dir / 'TestProcessor1.xml').write_text('<MetaDataObject><ExternalDataProcessor/></MetaDataObject>')
+        (processors_dir / 'TestProcessor2.xml').write_text('<MetaDataObject><ExternalDataProcessor/></MetaDataObject>')
         
         env_vars = {
             'V8_SRC_PATH': str(tmp_path),
@@ -137,8 +137,8 @@ class TestDataProcessorConverter:
         reports_dir.mkdir()
         
         # Создаем тестовые XML файлы
-        (reports_dir / 'TestReport1.xml').write_text('test')
-        (reports_dir / 'TestReport2.xml').write_text('test')
+        (reports_dir / 'TestReport1.xml').write_text('<MetaDataObject><ExternalReport/></MetaDataObject>')
+        (reports_dir / 'TestReport2.xml').write_text('<MetaDataObject><ExternalReport/></MetaDataObject>')
         
         env_vars = {
             'V8_SRC_PATH': str(tmp_path),
@@ -164,8 +164,8 @@ class TestDataProcessorConverter:
         reports_dir.mkdir()
         
         # Создаем тестовые XML файлы
-        (processors_dir / 'Processor1.xml').write_text('test')
-        (reports_dir / 'Report1.xml').write_text('test')
+        (processors_dir / 'Processor1.xml').write_text('<MetaDataObject><ExternalDataProcessor/></MetaDataObject>')
+        (reports_dir / 'Report1.xml').write_text('<MetaDataObject><ExternalReport/></MetaDataObject>')
         
         env_vars = {
             'V8_SRC_PATH': str(tmp_path),
@@ -182,3 +182,20 @@ class TestDataProcessorConverter:
         extensions = [ext for _, ext, _ in files]
         assert '.epf' in extensions
         assert '.erf' in extensions
+
+
+@pytest.mark.parametrize('kind,extension', [('ExternalReport', '.erf'), ('ExternalDataProcessor', '.epf')])
+def test_single_xml_without_sidecar_uses_metadata_type(tmp_path, kind, extension):
+    xml = tmp_path / 'chosen.xml'
+    xml.write_text(f'<MetaDataObject xmlns="urn:test"><{kind}><Properties><Name>Chosen</Name></Properties></{kind}></MetaDataObject>')
+    (tmp_path / 'other.xml').write_text('<MetaDataObject><ExternalReport/></MetaDataObject>')
+    converter = DataProcessorConverter({}, silent=True)
+    assert converter._find_processor_files(xml) == [(xml, extension, 'Chosen')]
+
+
+def test_dp2erf_filters_mixed_directory(tmp_path):
+    for kind in ('ExternalReport', 'ExternalDataProcessor'):
+        (tmp_path / f'{kind}.xml').write_text(f'<MetaDataObject><{kind}><Properties><Name>{kind}</Name></Properties></{kind}></MetaDataObject>')
+    converter = DataProcessorConverter({'ScriptName': 'dp2erf'}, silent=True)
+    files = converter._find_processor_files(tmp_path)
+    assert len(files) == 1 and files[0][1] == '.erf'
