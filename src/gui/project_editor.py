@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from .project_scanner import ProjectDict
 
 from .sg_import import sg
-from ..core.convert import load_env_file, merge_env_files
+from ..core.convert import load_env_file, load_base_env, merge_env_files
 from .constants import COLORS, PROJECTS_DIR
 from .variable_help import format_variable_help
 from .text_shortcuts import handle_control_keypress, install_text_shortcuts, prepare_text_widget
@@ -79,15 +79,13 @@ class ProjectEditorDialog:
     
     def _load_base_env(self) -> "dict[str, str]":
         """Загружает параметры из базового .env файла"""
-        base_env_files = [f for f in PROJECTS_DIR.glob('*.env') if f.is_file()]
-        if base_env_files:
-            base_env_path = base_env_files[0]
-            try:
-                return load_env_file(str(base_env_path), silent=True) or {}
-            except:
-                pass
-        return {}
-    
+        try:
+            values, _ = load_base_env(PROJECTS_DIR, silent=True)
+        except (OSError, ValueError) as error:
+            sg.popup_error(str(error))
+            raise
+        return values
+
     def _get_saved_params(self, saved_values: "dict[str, str | dict[str, str]] | None") -> "dict[str, str]":
         if not saved_values:
             return {}
@@ -709,8 +707,8 @@ class ProjectEditorDialog:
             return None
     
     def _collect_variable_help_values(self, form_values: "dict[str, object]") -> "dict[str, str]":
-        base_files = [path for path in PROJECTS_DIR.glob('*.env') if path.is_file()]
-        files = base_files[:1]
+        _, base_sources = load_base_env(PROJECTS_DIR, silent=True)
+        files = sorted(set(base_sources.values()))
         initial_values = dict(self.base_env_params)
         if self.mode in ('edit', 'copy') and self.project_data.get('env_path'):
             project_path = Path(str(self.project_data['env_path']))

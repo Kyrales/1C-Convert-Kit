@@ -26,7 +26,7 @@ import threading
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 # Добавляем корневую директорию проекта в sys.path для корректных импортов
 _SCRIPT_DIR = Path(__file__).parent.parent
@@ -236,6 +236,24 @@ def find_env_files(path: str) -> List[str]:
     
     logger.error(f"Путь не существует: {path_obj}")
     return []
+
+
+def load_base_env(projects_dir: Path, *, silent: bool = False) -> Tuple[Dict[str, str], Dict[str, Path]]:
+    """Загружает все базовые файлы, запрещая повтор ключа на одном уровне."""
+    values: Dict[str, str] = {}
+    sources: Dict[str, Path] = {}
+    for path in sorted(projects_dir.glob('*.env')):
+        if not path.is_file():
+            continue
+        current = load_env_file(str(path), silent=silent)
+        if current is None:
+            raise ValueError(f"Не удалось прочитать настройки: {path}")
+        for key in current:
+            if key in sources:
+                raise ValueError(f"Параметр {key} повторяется в {sources[key]} и {path}")
+            sources[key] = path
+        values.update(current)
+    return values, sources
 
 
 def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict[str, str]]:
@@ -492,6 +510,12 @@ def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
     all_env_files: List[str] = []
     script_dir = Path(__file__).parent.parent.parent  # Корень проекта
     projects_dir = script_dir / 'projects'
+    try:
+        _, base_sources = load_base_env(projects_dir)
+    except (OSError, ValueError) as error:
+        logger.warning(str(error))
+        return 1
+    base_files = sorted(set(base_sources.values()))
     
     project_dir = None
     if not project_path_arg:
@@ -517,17 +541,8 @@ def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
         
         logger.info(f"Папка проекта: {project_path}")
         
-        # 1. Сначала ищем базовый .env в папке projects/
-        # Ищем любой .env файл в корне projects/ (не в подпапках)
-        base_env_files = [f for f in projects_dir.glob('*.env') if f.is_file()]
-        if base_env_files:
-            # Берем первый найденный (или можно отсортировать)
-            base_env = base_env_files[0]
-            logger.info(f"Найден базовый .env: {base_env}")
-            all_env_files.append(str(base_env))
-        else:
-            logger.warning(f"Базовый .env файл не найден в: {projects_dir}")
-        
+        all_env_files.extend(str(path) for path in base_files)
+
         selected_dir = project_path if project_path.is_dir() else project_path.parent
         if selected_dir.resolve() == projects_dir.resolve():
             project_env_files = find_env_files(str(project_path))

@@ -16,7 +16,7 @@ _SCRIPT_DIR = Path(__file__).parent.parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from core.convert import load_env_file  # type: ignore
+from core.convert import load_env_file, load_base_env  # type: ignore
 from .constants import PROJECTS_DIR
 
 ITEM_TYPE_PROJECT = "project"
@@ -370,6 +370,8 @@ class ProjectScanner:
             env_data = load_env_file(str(env_file), silent=True)
             if env_data is None:
                 return "", ""
+            base, _ = load_base_env(PROJECTS_DIR, silent=True)
+            env_data = {**base, **env_data}
             script_name = env_data.get("ScriptName", "")
             dst_path = env_data.get("V8_DST_PATH", "")
             return script_name, dst_path

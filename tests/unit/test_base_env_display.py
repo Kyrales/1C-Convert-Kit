@@ -41,7 +41,7 @@ class TestBaseEnvDisplay:
     
     def test_load_base_env(self, mock_params_descriptions, mock_base_env):
         """Тест загрузки базового .env"""
-        with patch('src.gui.project_editor.load_env_file', return_value=mock_base_env):
+        with patch('src.gui.project_editor.load_base_env', return_value=(mock_base_env, {})):
             with patch('src.gui.project_editor.PROJECTS_DIR') as mock_projects_dir:
                 # Мокаем наличие базового .env файла
                 mock_env_file = Mock()
@@ -55,7 +55,7 @@ class TestBaseEnvDisplay:
     
     def test_display_base_value_when_checkbox_disabled(self, mock_params_descriptions, mock_base_env):
         """Тест отображения значения из base_env когда чекбокс выключен"""
-        with patch('src.gui.project_editor.load_env_file', return_value=mock_base_env):
+        with patch('src.gui.project_editor.load_base_env', return_value=(mock_base_env, {})):
             with patch('src.gui.project_editor.PROJECTS_DIR') as mock_projects_dir:
                 mock_env_file = Mock()
                 mock_env_file.is_file.return_value = True
