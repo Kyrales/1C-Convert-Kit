@@ -680,6 +680,24 @@ class BaseConverter(ABC):
         if not self.silent:
             self.logger.info(f"{stage}: {percent}%")
 
+    def _validate_output_cleanup(
+        self, path: Path, flag_name: str, protected_paths: Tuple[Path, ...]
+    ) -> None:
+        if self.env_vars.get(flag_name, '0') != '1':
+            return
+        destination = path.resolve()
+        if destination == destination.parent:
+            raise ValidationError(f"Очистка корневого каталога запрещена ({flag_name}=1): {path}")
+        for protected in protected_paths:
+            absolute = Path(os.path.abspath(protected))
+            for candidate in (absolute, *absolute.parents):
+                resolved = candidate.resolve()
+                if resolved == destination or destination in resolved.parents:
+                    raise ValidationError(
+                        f"Нельзя очистить каталог назначения ({flag_name}=1): "
+                        f"{path} содержит используемый путь {protected}"
+                    )
+
     def _maybe_clean_dir(self, path: Path, env_key: str, flag_name: str) -> None:
         """
         Очищает содержимое каталога, если соответствующая переменная окружения установлена в '1'.

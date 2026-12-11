@@ -951,6 +951,11 @@ class IbcmdToolWrapper(ToolWrapper):
         # Реализация будет добавлена позже
         raise NotImplementedError("Метод execute будет реализован в следующих задачах")
     
+    def config_data_directory(self) -> str:
+        return self.env_vars.get(
+            'IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'),
+        )
+
     def create_infobase_with_config(
         self,
         db_path: Path,
@@ -984,7 +989,7 @@ class IbcmdToolWrapper(ToolWrapper):
             self.logger.info(f"Создание ИБ с конфигурацией из XML...")
         
         # Получаем путь к данным ibcmd
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         
         # Команда:
         # - XML: ibcmd infobase create --data=<data> --db-path=<path> --create-database --import=<xml>
@@ -1341,7 +1346,7 @@ class IbcmdToolWrapper(ToolWrapper):
         else:
             self.logger.info(f"Выгрузка конфигурации в XML: {output_dir}...")
         
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         ib_user = self.env_vars.get('V8_IB_USER', '')
         ib_pwd = self.env_vars.get('V8_IB_PWD', '')
         ib_server, ib_name = self._resolve_server_ib()
