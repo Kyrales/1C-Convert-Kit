@@ -72,3 +72,25 @@ def test_external_object_routes_real(tmp_path, script, kind):
     else:
         assert (output / '.project').is_file()
         assert list((output / 'src' / group).rglob(f'{name}.mdo'))
+
+
+@pytest.mark.parametrize('tool', ['designer', 'ibcmd'])
+@pytest.mark.parametrize('script', ['ext2xml', 'ext2edt'])
+def test_cfe_export_real(tmp_path, tool, script):
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    values = load_env_file(str(settings), silent=True) or {}
+    for key in ('V8_TOOL', 'IBCMD_TOOL', 'EDTCLI_TOOL'):
+        if not Path(values.get(key, '')).is_file():
+            pytest.skip(f'{key} не настроен')
+    output = tmp_path / 'output'
+    env = tmp_path / 'conversion.env'
+    env.write_text(
+        f'ScriptName={script}\nV8_CONVERT_TOOL={tool}\n'
+        f'V8_SRC_PATH={ROOT / "tests/fixtures/edt_xml/otusJenkinsExampleEDT.Колонтитулы.cfe"}\n'
+        f'V8_BASE_CONFIG={ROOT / "tests/fixtures/edt_xml/demo_otus_edt.cf"}\n'
+        f'V8_BASE_IB=\nV8_DST_PATH={output}\nV8_TEMP={tmp_path / "work"}\n', encoding='utf-8',
+    )
+    assert run_conversion([str(settings), str(env)]) == 0
+    assert (output / ('Configuration.xml' if script == 'ext2xml' else '.project')).is_file()
+    if script == 'ext2edt':
+        assert (output / 'src').is_dir()

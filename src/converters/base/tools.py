@@ -693,7 +693,8 @@ class V8ToolWrapper(ToolWrapper):
         self,
         ib_connection: str,
         output_dir: Path,
-        log_file: Path
+        log_file: Path,
+        extension_name: Optional[str] = None,
     ) -> int:
         """
         Выгружает конфигурацию в XML файлы.
@@ -726,6 +727,8 @@ class V8ToolWrapper(ToolWrapper):
             '/DumpConfigToFiles', str(output_dir)
         ]
         
+        if extension_name:
+            cmd.extend(['-Extension', extension_name])
         self._append_ib_credentials(cmd)
         self._log_command(cmd)
         
@@ -1460,6 +1463,7 @@ class IbcmdToolWrapper(ToolWrapper):
         cf_file: Path,
         extension_name: Optional[str] = None,
         use_server: Optional[bool] = None,
+        allow_fallback: bool = True,
     ) -> int:
         """
         Импортирует конфигурацию из CF файла в существующую ИБ (файловую или серверную).
@@ -1567,7 +1571,7 @@ class IbcmdToolWrapper(ToolWrapper):
             )
             
             if result.returncode != 0:
-                if ib_server and ib_name:
+                if allow_fallback and ib_server and ib_name:
                     # Fallback: DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
                     log_file = self.service_directory() / 'ibcmd_fallback_load_cf.log'
