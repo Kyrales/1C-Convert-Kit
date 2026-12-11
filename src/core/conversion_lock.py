@@ -124,6 +124,7 @@ def run_tool(command, *, respect_cancel=True, **kwargs):
             try:
                 process = subprocess.Popen(
                     argv, startupinfo=subprocess.STARTUPINFO(lpAttributeList={"handle_list": [lease]}),
+                    stdin=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
                     **_popen_options(kwargs),
                 )

@@ -126,3 +126,37 @@ raise SystemExit(convert.run_batch())
     assert not second.exists()
     with conversion_lock():
         pass
+
+
+def test_batch_tool_starts_with_cancel_pipe_open():
+    root = Path(__file__).resolve().parents[2]
+    script = """
+import sys
+from src.core import convert
+
+def convert_project(*args, **kwargs):
+    child = convert.run_tool([sys.executable, '-c', 'print("tool started")'],
+                             capture_output=True, timeout=5)
+    if child.returncode != 0 or child.stdout.strip() != b'tool started':
+        return 1
+    print('tool finished', flush=True)
+    return 0
+
+convert._run_project = convert_project
+raise SystemExit(convert.run_batch())
+"""
+    with subprocess.Popen(
+        [sys.executable, '-c', script], cwd=root,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    ) as worker:
+        worker.stdin.write(b'[{"path":"demo","name":"demo","output":null,"debug":false}]\n')
+        worker.stdin.flush()
+        try:
+            result = worker.wait(timeout=12)
+            output = worker.stdout.read()
+        finally:
+            worker.stdin.close()
+            if worker.poll() is None:
+                worker.kill()
+        assert result == 0, output
+        assert b'tool finished' in output
