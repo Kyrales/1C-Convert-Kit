@@ -215,6 +215,8 @@ def test_cfe_export_uses_one_selected_infobase(tmp_path, monkeypatch, tool, serv
         if tool == 'ibcmd':
             assert '--user=User' in command and '--password=Password' in command
             if server:
+                assert f'--data={tmp_path / "ibcmd_data"}' in command
+            if server:
                 assert '--db-server=chosenSQL' in command and '--db-name=chosenDB' in command
             else:
                 assert f'--db-path={connection}' in command
@@ -256,3 +258,20 @@ def test_tool_output_and_designer_log_hide_credentials(capsys):
     output = capsys.readouterr().out
     assert 'private_ib_password' not in output and 'private_db_password' not in output
     assert '***' in output
+
+
+
+def test_cfe_cleanup_protects_explicit_ibcmd_data(tmp_path):
+    source = tmp_path / 'Test.cfe'
+    source.touch()
+    output = tmp_path / 'output'
+    data = output / 'ibcmd-data'
+    data.mkdir(parents=True)
+    marker = data / 'state'
+    marker.write_text('keep')
+    converter = ExtensionConverter({'ScriptName': 'ext2xml', 'V8_SRC_PATH': str(source),
+        'V8_DST_PATH': str(output), 'V8_CONVERT_TOOL': 'ibcmd', 'V8_EXT_CLEAN_DST': '1',
+        'IBCMD_DATA': str(data)}, silent=True)
+    with pytest.raises(ValidationError):
+        converter.validate_cleanup()
+    assert marker.read_text() == 'keep'

@@ -783,6 +783,7 @@ class BaseConverter(ABC):
                 backup = None
                 try:
                     shutil.copy2(source, staged)
+                    check_conversion_cancelled()
                     if target.exists():
                         fd, name = tempfile.mkstemp(prefix='.convert-backup-', dir=target.parent)
                         os.close(fd)
@@ -794,12 +795,18 @@ class BaseConverter(ABC):
                     staged.unlink(missing_ok=True)
         except BaseException:
             for target, backup in reversed(journal):
-                if backup is not None:
-                    backup.replace(target)
-                else:
-                    target.unlink(missing_ok=True)
+                try:
+                    if backup is not None:
+                        backup.replace(target)
+                    else:
+                        target.unlink(missing_ok=True)
+                except OSError as error:
+                    self.log_error(f"Не удалось откатить {target}; резервная копия: {backup}. {error}")
             for directory in reversed(created_dirs):
-                directory.rmdir()
+                try:
+                    directory.rmdir()
+                except OSError as error:
+                    self.log_warning(f"Каталог после отказа публикации сохранён: {directory}. {error}")
             raise
         else:
             for _, backup in journal:
@@ -819,7 +826,8 @@ class BaseConverter(ABC):
         if output.exists():
             if not output.is_dir():
                 raise ValidationError(f"Ожидается каталог назначения: {output}")
-            self._validate_export_tree(output)
+            if clean:
+                self._validate_export_tree(output)
         self._validate_export_tree(generated)
         cwd = Path.cwd().resolve()
         if not clean or output.resolve() == cwd or output.resolve() in cwd.parents:
