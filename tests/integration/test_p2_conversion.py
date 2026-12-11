@@ -56,6 +56,19 @@ def test_base_config_real(tmp_path, small_base_formats, kind, consumer):
         exported.mkdir()
         assert converter.v8_tool.dump_config_to_files(str(inspection), exported, tmp_path / 'export.log') == 0
         assert (exported / 'Catalogs/Справочник1.xml').is_file()
+        converter._prepare_base_ib = lambda: connection
+        converter.dst_path = str(tmp_path / ('objects' if consumer == 'processor' else 'extension.cfe'))
+        if consumer == 'processor':
+            converter.src_path = str(ROOT / 'tests/fixtures/erf/TestReport_xml/TestReport.xml')
+            converter.env_vars['ScriptName'] = 'dp2erf'
+            assert converter._do_convert() == 0
+            assert (Path(converter.dst_path) / 'TestReport.erf').is_file()
+        else:
+            converter.src_path = str(ROOT / 'tests/fixtures/cfe/MinimalExtension_xml')
+            converter.ext_name = 'BaseConfigProbe'
+            converter.env_vars['ScriptName'] = 'ext2cfe'
+            assert converter._do_convert() == 0
+            assert Path(converter.dst_path).stat().st_size > 0
 
 
 def test_conf2edt_real(tmp_path):
