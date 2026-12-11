@@ -612,6 +612,10 @@ class CyberpunkGUI:
             _ = self.log_output.print(f'ℹ Путь выгрузки изменен для проекта "{project["name"]}"\n', text_color=COLORS["primary"], end="")  # type: ignore[attr-defined, union-attr]
 
     def _execute_conversion(self) -> None:
+        thread = getattr(self, "conversion_thread", None)
+        if thread is not None and thread.is_alive():
+            sg.popup("Уже выполняется конвертация", background_color=COLORS["bg"], text_color=COLORS["warning"])
+            return
         selected_items = self._get_selected_items()
         if not selected_items:
             _ = sg.popup("Выберите хотя бы один проект или группу", background_color=COLORS["bg"], text_color=COLORS["warning"])  # type: ignore[attr-defined]

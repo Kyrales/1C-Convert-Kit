@@ -21,6 +21,8 @@
 import os
 import sys
 import argparse
+import json
+import threading
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,6 +35,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 # Импортируем Logger из базового конвертера
 from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
+from core.conversion_lock import ConversionBusy, conversion_lock, has_conversion_lock
 from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
@@ -300,6 +303,18 @@ def run_conversion(
     env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
     *, project_dir: Optional[Path] = None,
 ) -> int:
+    try:
+        with conversion_lock():
+            return _run_conversion(env_files, output_path, debug, project_dir=project_dir)
+    except (ConversionBusy, OSError) as error:
+        logger.warning(str(error))
+        return 1
+
+
+def _run_conversion(
+    env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
+    *, project_dir: Optional[Path] = None,
+) -> int:
     """
     Запускает конвертацию используя Python конвертеры
     
@@ -311,6 +326,8 @@ def run_conversion(
     Returns:
         int: код возврата (0 - успех, 1 - ошибка)
     """
+    if not has_conversion_lock():
+        raise RuntimeError('Для конвертации требуется блокировка запуска')
     # Получаем абсолютные пути к .env файлам
     if project_dir is not None:
         try:
@@ -446,13 +463,20 @@ def main() -> None:
         help='Режим отладки (выводит выполняемые команды)'
     )
     
+    parser.add_argument('--batch', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.batch:
+        sys.exit(run_batch())
     
     # Извлекаем аргументы с явными типами
     project_path_arg: Optional[str] = getattr(args, 'project_path', None)
     output_arg: Optional[str] = getattr(args, 'output', None)
     debug_arg: bool = getattr(args, 'debug', False)
     
+    sys.exit(_run_project(project_path_arg, output_arg, debug_arg))
+
+
+def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
     # Собираем все .env файлы
     all_env_files: List[str] = []
     script_dir = Path(__file__).parent.parent.parent  # Корень проекта
@@ -466,7 +490,7 @@ def main() -> None:
         
         if not env_files:
             logger.error("Не найдено ни одного .env файла")
-            sys.exit(1)
+            return 1
         
         all_env_files.extend(env_files)
     else:
@@ -478,7 +502,7 @@ def main() -> None:
         
         if not project_path.exists():
             logger.error(f"Папка проекта не существует: {project_path}")
-            sys.exit(1)
+            return 1
         
         logger.info(f"Папка проекта: {project_path}")
         
@@ -503,21 +527,45 @@ def main() -> None:
                 env_file = project_env_file(project_dir)
             except (OSError, ValueError) as error:
                 logger.warning(str(error))
-                sys.exit(1)
+                return 1
             project_env_files = [str(env_file)] if project_path.is_dir() or project_path == env_file else []
         if not project_env_files:
             logger.error(f"Не найдено .env файлов в папке проекта: {project_path}")
-            sys.exit(1)
+            return 1
         
         all_env_files.extend(project_env_files)
     
     if not all_env_files:
         logger.error("Не найдено ни одного .env файла для обработки")
-        sys.exit(1)
+        return 1
     
     # Запускаем конвертацию
-    exit_code = run_conversion(all_env_files, output_arg, debug_arg, project_dir=project_dir)
-    sys.exit(exit_code)
+    convert = _run_conversion if in_batch else run_conversion
+    return convert(all_env_files, output_arg, debug_arg, project_dir=project_dir)
+
+
+def run_batch() -> int:
+    projects = json.loads(sys.stdin.readline())
+    cancelled = threading.Event()
+
+    def watch_stop():
+        os.read(sys.stdin.fileno(), 1)
+        cancelled.set()
+
+    threading.Thread(target=watch_stop, daemon=True).start()
+    try:
+        with conversion_lock(cancelled):
+            result = 0
+            for index, project in enumerate(projects, 1):
+                if cancelled.is_set():
+                    return 1
+                print(f'[ПРОЕКТ {index}/{len(projects)}] {project["name"]}', flush=True)
+                code = _run_project(project['path'], project['output'], project['debug'], in_batch=True)
+                result = result or code
+            return result
+    except (ConversionBusy, OSError) as error:
+        logger.warning(str(error))
+        return 1
 
 
 if __name__ == '__main__':

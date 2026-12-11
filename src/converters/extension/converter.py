@@ -10,6 +10,7 @@
 from pathlib import Path
 from typing import Dict, Optional, Callable
 
+from core.conversion_lock import run_tool
 from ..base.converter import (
     BaseConverter,
     SourceType,
@@ -735,7 +736,7 @@ class ExtensionConverter(BaseConverter):
             ]
             
             import subprocess
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -774,7 +775,7 @@ class ExtensionConverter(BaseConverter):
                     '-Extension', self.ext_name
                 ]
                 
-                result = subprocess.run(
+                result = run_tool(
                     cmd,
                     capture_output=True,
                     text=True,
@@ -818,7 +819,7 @@ class ExtensionConverter(BaseConverter):
                     '-Extension', self.ext_name
                 ]
                 
-                result = subprocess.run(
+                result = run_tool(
                     cmd,
                     capture_output=True,
                     text=True,

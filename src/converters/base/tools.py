@@ -5,6 +5,7 @@
 """
 
 import subprocess
+from core.conversion_lock import run_tool
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple, TYPE_CHECKING
@@ -294,7 +295,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -377,7 +378,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -429,7 +430,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -487,7 +488,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -540,7 +541,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -620,7 +621,7 @@ class V8ToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -689,7 +690,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -757,7 +758,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -836,7 +837,7 @@ class V8ToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1019,7 +1020,7 @@ class IbcmdToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1096,7 +1097,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1136,7 +1137,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1173,7 +1174,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1289,7 +1290,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1370,7 +1371,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1493,7 +1494,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1577,7 +1578,7 @@ class IbcmdToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1652,7 +1653,7 @@ class EdtToolWrapper(ToolWrapper):
         
         # Ищем в PATH
         try:
-            result = subprocess.run(
+            result = run_tool(
                 ['where', 'ring.bat'],
                 capture_output=True,
                 text=True,
@@ -1768,7 +1769,7 @@ class EdtToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1863,7 +1864,7 @@ class EdtToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
