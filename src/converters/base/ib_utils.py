@@ -10,15 +10,19 @@ def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
     sl = s.lower()
     if os.name != 'nt' and sl.startswith(('/s', '/f')):
         raw = Path(s)
-        if raw.exists() or (not s.startswith(('/S', '/F')) and raw.parent != Path('/') and raw.parent.is_dir()):
-            return False, "", s
-    fields = dict(
-        (key.lower(), (quoted or plain).strip('\\/ '))
-        for key, quoted, plain in re.findall(
-            r'(?i)(?:^|;)\s*(srvr|ref)\s*=\s*(?:"([^"]*)"|([^;]*))', s,
+        # A Git branch can supply several currently missing path components.
+        has_directory = not s.startswith(('/S', '/F')) and any(
+            parent != Path('/') and parent.is_dir() for parent in raw.parents
         )
-    )
-    if fields:
+        if raw.exists() or has_directory:
+            return False, "", s
+    if re.match(r'(?i)^(?:srvr|ref)\s*=', s):
+        fields = {
+            key.lower(): (quoted or plain).strip('\\/ ')
+            for key, quoted, plain in re.findall(
+                r'(?i)(?:^|;)\s*(srvr|ref)\s*=\s*(?:"([^"]*)"|([^;]*))', s,
+            )
+        }
         return True, fields.get('srvr', ''), fields.get('ref', '')
     if sl.startswith('/s'):
         rest = s[2:]
@@ -32,9 +36,8 @@ def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
     if sl.startswith('/f'):
         path = s[2:].strip().strip('"')
         return False, "", path
-    if 'file=' in sl:
-        m = re.search(r'(?i)file\s*=\s*"?([^";]+)"?', s)
-        if m:
-            path = m.group(1).strip()
-            return False, "", path
+    file_match = re.match(r'(?i)^file\s*=\s*(?:"([^"]*)"|([^;]*))', s)
+    if file_match:
+        path = (file_match.group(1) or file_match.group(2) or '').strip()
+        return False, "", path
     return False, "", s

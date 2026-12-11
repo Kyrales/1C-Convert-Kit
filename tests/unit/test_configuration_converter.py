@@ -244,3 +244,6 @@ def test_explicit_file_reference_keeps_unc_and_posix_root():
     unc = chr(92) * 2 + 'server' + chr(92) + 'share'
     assert parse_ib_reference('/F' + unc) == (False, '', unc)
     assert parse_ib_reference('/F/tmp/file-db') == (False, '', '/tmp/file-db')
+    raw = r'C:\exports\project;Ref=backup'
+    assert parse_ib_reference(raw) == (False, '', raw)
+    assert parse_ib_reference(f'File="{raw}";') == (False, '', raw)
