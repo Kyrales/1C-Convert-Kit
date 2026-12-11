@@ -1,5 +1,6 @@
 """Сочетания клавиш ввода во всех окнах GUI."""
 
+import os
 from types import SimpleNamespace
 
 from src.gui.sg_import import sg
@@ -15,9 +16,15 @@ def test_entry_undo_redo_and_clipboard_with_real_window():
         entry.focus_force()
         window.TKroot.update()
         entry.insert('end', 'b')
-        entry.event_generate('<Control-KeyPress-z>')
+        if os.name == 'nt':
+            entry.event_generate('<Control-KeyPress>', keycode=90)
+        else:
+            entry.event_generate('<Control-KeyPress-z>')
         assert entry.get() == 'a'
-        entry.event_generate('<Control-KeyPress-y>')
+        if os.name == 'nt':
+            entry.event_generate('<Control-KeyPress>', keycode=89)
+        else:
+            entry.event_generate('<Control-KeyPress-y>')
         assert entry.get() == 'ab'
         entry.select_range(0, 'end')
         handle_control_keypress(SimpleNamespace(widget=entry, keycode=67))
