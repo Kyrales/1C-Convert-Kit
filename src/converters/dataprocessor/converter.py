@@ -104,6 +104,9 @@ class DataProcessorConverter(BaseConverter):
         Returns:
             int: Код возврата (0 - успех, 1 - ошибка)
         """
+        script = self.env_vars.get('ScriptName', '').lower()
+        if script in ('dp2xml', 'dp2edt'):
+            return self._export_external_objects(script)
         # Определяем тип источника
         source_type = self.detect_source_type()
         self.log_info(f"Тип источника: {source_type.value}")
@@ -119,6 +122,62 @@ class DataProcessorConverter(BaseConverter):
                 f"Поддерживаются: EDT, XML"
             )
     
+    def _export_external_objects(self, script: str) -> int:
+        source = Path(self.src_path)
+        binaries = [source] if source.is_file() and source.suffix.lower() in ('.epf', '.erf') else []
+        if source.is_dir():
+            binaries = sorted(path for path in source.iterdir() if path.is_file() and path.suffix.lower() in ('.epf', '.erf'))
+        if script == 'dp2xml' and not binaries:
+            raise ValidationError(f"Для dp2xml нужны EPF или ERF: {source}")
+        assert self.temp_dir is not None
+        staging = self.temp_dir / f'external_{uuid4().hex}'
+        staging.mkdir()
+        xml = staging / 'xml'
+        xml.mkdir()
+        if binaries:
+            connection = self._prepare_base_ib()
+            for index, binary in enumerate(binaries):
+                target = xml / f'{binary.stem}.xml'
+                if target.exists():
+                    raise ValidationError(f"Повтор имени внешнего объекта: {binary.stem}")
+                result = self.v8_tool.dump_external_processor(
+                    ib_connection=connection, source_file=binary, output_xml=target,
+                    log_file=staging / f'export_{index}.log',
+                )
+                if result != 0 or not target.is_file():
+                    raise ToolExecutionError(f"XML не создан: {target}", temp_dir=self.temp_dir)
+        else:
+            selected = self._find_processor_files(source)
+            if not selected:
+                raise ValidationError(f"Не найдены внешние объекты: {source}")
+            for descriptor, _, name in selected:
+                shutil.copy2(descriptor, xml / descriptor.name)
+                sidecar = descriptor.with_suffix('')
+                if sidecar.is_dir():
+                    shutil.copytree(sidecar, xml / sidecar.name)
+        selected = self._find_processor_files(xml)
+        if not selected:
+            raise ToolExecutionError("Выгрузка не содержит внешних объектов", temp_dir=self.temp_dir)
+        generated = xml
+        if script == 'dp2edt':
+            generated = staging / 'project'
+            result = self.edt_tool.import_configuration_files_to_edt_project(
+                xml_source_path=xml, edt_project_path=generated, workspace_path=staging / 'workspace',
+                entity_type="обработок/отчётов", platform_version=self.env_vars.get('V8_VERSION', ''),
+            )
+            if result != 0 or not (generated / '.project').is_file() or not (generated / 'src').is_dir():
+                raise ToolExecutionError("Проект EDT не создан", temp_dir=self.temp_dir)
+            for _, extension, name in selected:
+                group = 'ExternalReports' if extension == '.erf' else 'ExternalDataProcessors'
+                if not list((generated / 'src' / group).rglob(f'{name}.mdo')):
+                    raise ToolExecutionError(f"Исходники EDT не созданы для {name}", temp_dir=self.temp_dir)
+        output = Path(self.dst_path)
+        self._validate_export_path(output)
+        for entry in generated.rglob('*'):
+            self._validate_export_path(output / entry.relative_to(generated))
+        shutil.copytree(generated, output, dirs_exist_ok=True)
+        return 0
+
     def _prepare_base_ib(self) -> str:
         """
         Подготавливает базовую ИБ для загрузки обработок/отчетов.

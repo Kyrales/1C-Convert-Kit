@@ -42,3 +42,33 @@ def test_single_processor_xml_real(tmp_path):
     assert run_conversion([str(settings), str(env)]) == 0
     result = output / 'ТестоваяОбработка.epf'
     assert result.is_file() and result.stat().st_size > 0
+
+
+@pytest.mark.parametrize('script,kind', [('dp2xml', 'epf'), ('dp2edt', 'epf'), ('dp2edt', 'xml'), ('dp2xml', 'erf'), ('dp2edt', 'erf'), ('dp2edt', 'report_xml')])
+def test_external_object_routes_real(tmp_path, script, kind):
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    values = load_env_file(str(settings), silent=True) or {}
+    for key in ('V8_TOOL', 'EDTCLI_TOOL'):
+        if not Path(values.get(key, '')).is_file():
+            pytest.skip(f'{key} не настроен')
+    sources = {
+        'epf': 'tests/fixtures/edt_xml/ТестоваяОбработка.epf',
+        'xml': 'tests/fixtures/epf/ТестоваяОбработка_xml/ТестоваяОбработка.xml',
+        'erf': 'tests/fixtures/erf/TestReport.erf',
+        'report_xml': 'tests/fixtures/erf/TestReport_xml/TestReport.xml',
+    }
+    source = ROOT / sources[kind]
+    name = 'TestReport' if kind in ('erf', 'report_xml') else 'ТестоваяОбработка'
+    group = 'ExternalReports' if name == 'TestReport' else 'ExternalDataProcessors'
+    output = tmp_path / 'output'
+    env = tmp_path / 'conversion.env'
+    env.write_text(
+        f'ScriptName={script}\nV8_SRC_PATH={source}\nV8_DST_PATH={output}\n'
+        f'V8_TEMP={tmp_path / "work"}\nV8_BASE_IB=\nV8_BASE_CONFIG=\n', encoding='utf-8',
+    )
+    assert run_conversion([str(settings), str(env)]) == 0
+    if script == 'dp2xml':
+        assert (output / f'{name}.xml').is_file()
+    else:
+        assert (output / '.project').is_file()
+        assert list((output / 'src' / group).rglob(f'{name}.mdo'))

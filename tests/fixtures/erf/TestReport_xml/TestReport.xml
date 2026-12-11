@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.20">
+  <ExternalReport uuid="4f131a7d-606f-4f4a-932e-0bdf4d4e4cc8">
+    <InternalInfo>
+      <xr:ContainedObject>
+        <xr:ClassId>e41aff26-25cf-4bb6-b6c1-3f478a75f374</xr:ClassId>
+        <xr:ObjectId>56c246c3-96b4-40ed-b724-b675f7aa25ef</xr:ObjectId>
+      </xr:ContainedObject>
+      <xr:GeneratedType name="ExternalReportObject.TestReport" category="Object">
+        <xr:TypeId>35d53540-f93b-4ee3-a74b-2a7f00806cca</xr:TypeId>
+        <xr:ValueId>b402d751-342e-40be-b319-e73f87602f86</xr:ValueId>
+      </xr:GeneratedType>
+    </InternalInfo>
+    <Properties>
+      <Name>TestReport</Name>
+      <Synonym/>
+      <Comment/>
+      <DefaultForm/>
+      <AuxiliaryForm/>
+      <MainDataCompositionSchema/>
+    </Properties>
+    <ChildObjects/>
+  </ExternalReport>
+</MetaDataObject>

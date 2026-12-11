@@ -821,6 +821,25 @@ class V8ToolWrapper(ToolWrapper):
         except subprocess.SubprocessError as e:
             raise ToolExecutionError(f"Ошибка запуска 1cv8.exe: {e}")
     
+    def dump_external_processor(self, ib_connection: str, source_file: Path, output_xml: Path, log_file: Path) -> int:
+        """Выгружает внешний объект в XML с сопутствующими файлами."""
+        if not self.is_available():
+            raise ToolNotFoundError("1cv8.exe не найден")
+        cmd = [str(self.tool_path), 'DESIGNER', '/IBConnectionString',
+               self._build_ib_connection_string(ib_connection), '/DisableStartupDialogs',
+               '/Out', str(log_file), '/DumpExternalDataProcessorOrReportToFiles', str(output_xml), str(source_file)]
+        self._append_ib_credentials(cmd)
+        self._log_command(cmd)
+        result = run_tool(cmd, capture_output=True, text=True, encoding='cp1251', errors='replace')
+        if log_file.is_file():
+            from .converter import ToolOutputParser
+            errors, _ = ToolOutputParser.parse_designer_log(log_file, self.logger)
+            if errors:
+                raise ToolExecutionError('\n'.join(errors))
+        if result.returncode != 0:
+            raise ToolExecutionError("Ошибка выгрузки внешнего объекта", tool_output=result.stderr or result.stdout)
+        return result.returncode
+
     def load_external_processor(
         self, 
         ib_connection: str, 
@@ -1787,7 +1806,8 @@ class EdtToolWrapper(ToolWrapper):
         edt_project_path: Path,
         workspace_path: Path,
         *,
-        entity_type: str = "конфигурации"
+        entity_type: str = "конфигурации",
+        platform_version: Optional[str] = None,
     ) -> int:
         """
         Импортирует XML файлы в EDT проект.
@@ -1839,6 +1859,9 @@ class EdtToolWrapper(ToolWrapper):
         else:
             raise ToolNotFoundError("EDT инструмент не определен")
         
+        if platform_version:
+            cmd.extend(['--version', platform_version])
+
         # Выводим команду в режиме отладки
         self._log_command(cmd)
         

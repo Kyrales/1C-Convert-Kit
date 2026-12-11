@@ -199,3 +199,49 @@ def test_dp2erf_filters_mixed_directory(tmp_path):
     converter = DataProcessorConverter({'ScriptName': 'dp2erf'}, silent=True)
     files = converter._find_processor_files(tmp_path)
     assert len(files) == 1 and files[0][1] == '.erf'
+
+
+@pytest.mark.parametrize('script', ['dp2xml', 'dp2edt'])
+def test_binary_routes_create_declared_result(tmp_path, monkeypatch, script):
+    source = tmp_path / 'Test.epf'
+    source.touch()
+    output = tmp_path / 'output'
+    converter = DataProcessorConverter({'ScriptName': script, 'V8_SRC_PATH': str(source),
+                                        'V8_DST_PATH': str(output), 'V8_VERSION': '8.3.27'}, silent=True)
+    converter.temp_dir = tmp_path / 'work'
+    converter.temp_dir.mkdir()
+    monkeypatch.setattr(converter, '_prepare_base_ib', lambda: 'base')
+    def dump(**kwargs):
+        kwargs['output_xml'].write_text('<MetaDataObject><ExternalDataProcessor><Properties><Name>Test</Name></Properties></ExternalDataProcessor></MetaDataObject>')
+        return 0
+    monkeypatch.setattr(converter.v8_tool, 'dump_external_processor', dump, raising=False)
+    def import_project(**kwargs):
+        project = kwargs['edt_project_path']
+        project.mkdir()
+        (project / '.project').touch()
+        (project / 'src/ExternalDataProcessors/Test').mkdir(parents=True)
+        (project / 'src/ExternalDataProcessors/Test/Test.mdo').touch()
+        return 0
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', import_project)
+    assert converter._do_convert() == 0
+    assert (output / ('Test.xml' if script == 'dp2xml' else '.project')).is_file()
+
+
+
+def test_dp2edt_single_xml_copies_only_selected_object(tmp_path, monkeypatch):
+    source = tmp_path / 'xml'
+    source.mkdir()
+    descriptor = source / 'Test.xml'
+    descriptor.write_text('<MetaDataObject><ExternalDataProcessor><Properties><Name>Test</Name></Properties></ExternalDataProcessor></MetaDataObject>')
+    (source / 'Other.xml').write_text('<MetaDataObject><ExternalReport/></MetaDataObject>')
+    converter = DataProcessorConverter({'ScriptName': 'dp2edt', 'V8_SRC_PATH': str(descriptor),
+                                        'V8_DST_PATH': str(tmp_path / 'out')}, silent=True)
+    converter.temp_dir = tmp_path / 'work'
+    converter.temp_dir.mkdir()
+    def importer(**kwargs):
+        assert [p.name for p in kwargs['xml_source_path'].glob('*.xml')] == ['Test.xml']
+        return 0
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', importer)
+    with pytest.raises(Exception):
+        converter._do_convert()
+    assert not (tmp_path / 'out').exists()
