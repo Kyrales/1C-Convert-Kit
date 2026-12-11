@@ -12,6 +12,8 @@
 
 import os
 import subprocess
+from tempfile import mkdtemp
+import shutil
 from core.conversion_lock import run_tool
 from pathlib import Path
 from typing import Dict, Optional, Callable, Tuple
@@ -193,7 +195,7 @@ class ValidationConverter(BaseConverter):
                 
                 severity = parts[1].strip().lower()
                 
-                if 'критическая' in severity or 'critical' in severity:
+                if severity in ('критическая', 'critical'):
                     critical += 1
                     # Сохраняем критическое замечание для вывода
                     if len(parts) >= 8:
@@ -202,11 +204,11 @@ class ValidationConverter(BaseConverter):
                         line_num = parts[6].strip()
                         description = parts[7].strip()
                         critical_issues.append(f"{obj} ({line_num}): {description}")
-                elif 'значительная' in severity or 'major' in severity:
+                elif severity in ('значительная', 'major'):
                     major += 1
-                elif 'незначительная' in severity or 'minor' in severity:
+                elif severity in ('незначительная', 'minor'):
                     minor += 1
-                elif 'тривиальная' in severity or 'trivial' in severity:
+                elif severity in ('тривиальная', 'trivial'):
                     trivial += 1
             
             # Выводим статистику
@@ -249,9 +251,12 @@ class ValidationConverter(BaseConverter):
         self.log_info("Валидация EDT проекта")
         self.report_progress("Валидация EDT проекта", 0)
         
+        report_workspace = None
         try:
             # 1. Определяем путь к отчету
             report_path = self._get_report_path()
+            report_workspace = Path(mkdtemp(prefix='.edt-report-', dir=report_path.parent))
+            current_report = report_workspace / report_path.name
             self.log_info(f"Отчет валидации: {report_path}")
             self.report_progress("Подготовка", 10)
             
@@ -282,7 +287,7 @@ class ValidationConverter(BaseConverter):
                     'workspace', 'validate',
                     '--project-list', str(edt_project),
                     '--workspace-location', str(workspace_path),
-                    '--file', str(report_path)
+                    '--file', str(current_report)
                 ]
             else:  # edtcli
                 cmd = [
@@ -290,7 +295,7 @@ class ValidationConverter(BaseConverter):
                     '-data', str(workspace_path),
                     '-command', 'validate',
                     '--project-list', str(edt_project),
-                    '--file', str(report_path)
+                    '--file', str(current_report)
                 ]
             
             # 6. Запускаем валидацию
@@ -314,6 +319,9 @@ class ValidationConverter(BaseConverter):
             
             # 7. Обрабатываем результат
             if result.returncode == 0:
+                if not current_report.is_file():
+                    raise ValidationError(f"Отчёт текущего запуска не создан: {report_path}")
+                current_report.replace(report_path)
                 self.log_success("Валидация завершена успешно")
                 self.log_info(f"Отчет сохранен: {report_path}")
                 
@@ -333,8 +341,8 @@ class ValidationConverter(BaseConverter):
                             self.log_error(f"  {line}")
                 
                 # Пытаемся распарсить отчет даже при ошибке
-                if report_path.exists():
-                    self._parse_validation_report(report_path)
+                if current_report.is_file():
+                    self._parse_validation_report(current_report)
                 
                 if self.temp_manager:
                     self.temp_manager.preserve_on_error()
@@ -346,6 +354,9 @@ class ValidationConverter(BaseConverter):
             if self.temp_manager:
                 self.temp_manager.preserve_on_error()
             raise
+        finally:
+            if report_workspace is not None:
+                shutil.rmtree(report_workspace, ignore_errors=True)
     
     def _validate_edt_structure(self, edt_project: Path) -> None:
         """
