@@ -951,10 +951,13 @@ class IbcmdToolWrapper(ToolWrapper):
         # Реализация будет добавлена позже
         raise NotImplementedError("Метод execute будет реализован в следующих задачах")
     
+    work_dir: Optional[Path] = None
+
+    def service_directory(self) -> Path:
+        return self.work_dir if self.work_dir is not None else Path(self.env_vars.get('V8_TEMP', 'temp'))
+
     def config_data_directory(self) -> str:
-        return self.env_vars.get(
-            'IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'),
-        )
+        return self.env_vars.get('IBCMD_DATA', str(self.service_directory() / 'ibcmd_data'))
 
     def create_infobase_with_config(
         self,
@@ -1043,10 +1046,7 @@ class IbcmdToolWrapper(ToolWrapper):
         server_reference: Optional[str] = None,
     ) -> List[str]:
         """Возвращает параметры подключения ibcmd к файловой или серверной ИБ."""
-        ibcmd_data = self.env_vars.get(
-            'IBCMD_DATA',
-            str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data')
-        )
+        ibcmd_data = self.config_data_directory()
         args = [f'--data={ibcmd_data}']
         if use_server:
             if server_reference is None:
@@ -1244,7 +1244,7 @@ class IbcmdToolWrapper(ToolWrapper):
         
         self.logger.info(f"Импорт конфигурации в существующую ИБ из XML...")
         
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         ib_user = self.env_vars.get('V8_IB_USER', '')
         ib_pwd = self.env_vars.get('V8_IB_PWD', '')
         ib_server, ib_name = self._resolve_server_ib()
@@ -1301,7 +1301,7 @@ class IbcmdToolWrapper(ToolWrapper):
                 if ib_server and ib_name:
                     # Fallback: используем DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
-                    log_file = Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_fallback_load_xml.log'
+                    log_file = self.service_directory() / 'ibcmd_fallback_load_xml.log'
                     ib_connection = self._designer_server_connection(
                         ib_server, ib_name
                     )
@@ -1446,7 +1446,7 @@ class IbcmdToolWrapper(ToolWrapper):
         
         self.logger.info(f"Загрузка конфигурации из CF: {cf_file}...")
         
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         ib_user = self.env_vars.get('V8_IB_USER', '')
         ib_pwd = self.env_vars.get('V8_IB_PWD', '')
         ib_server, ib_name = self._resolve_server_ib()
@@ -1505,7 +1505,7 @@ class IbcmdToolWrapper(ToolWrapper):
                 if ib_server and ib_name:
                     # Fallback: DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
-                    log_file = Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_fallback_load_cf.log'
+                    log_file = self.service_directory() / 'ibcmd_fallback_load_cf.log'
                     ib_connection = self._designer_server_connection(
                         ib_server, ib_name
                     )

@@ -174,3 +174,11 @@ class TestTempCleanup:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+def test_temp_directory_is_unique_per_conversion(tmp_path):
+    from src.converters.base.converter import TempFileManager
+    first = TempFileManager(str(tmp_path), 'test')
+    second = TempFileManager(str(tmp_path), 'test')
+    assert first.create_temp_dir() != second.create_temp_dir()
+    first.cleanup()
+    assert second.temp_dir.is_dir()

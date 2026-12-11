@@ -246,8 +246,10 @@ class TempFileManager:
             Path: Путь к созданной временной директории
         """
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        self.temp_dir = self.base_temp_dir / f"{self.converter_name}_{timestamp}"
-        self.temp_dir.mkdir(parents=True, exist_ok=True)
+        self.base_temp_dir.mkdir(parents=True, exist_ok=True)
+        self.temp_dir = Path(tempfile.mkdtemp(
+            prefix=f"{self.converter_name}_{timestamp}_", dir=self.base_temp_dir.resolve(),
+        ))
         return self.temp_dir
     
     def cleanup(self, force: bool = False):
@@ -575,6 +577,9 @@ class BaseConverter(ABC):
             
             # Создаем временную директорию
             self.temp_dir = self.create_temp_dir()
+            ibcmd = getattr(self, "ibcmd_tool", None)
+            if ibcmd is not None:
+                ibcmd.work_dir = self.temp_dir
             
             # Выполняем конвертацию
             result = self._do_convert()
