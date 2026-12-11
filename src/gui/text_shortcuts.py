@@ -9,13 +9,13 @@ class _VariableReference:
 
     def __init__(self, widget, name):
         self.widget = widget
-        self.name = name
+        self.name = name if name.startswith('::') else '::' + name
 
     def get(self):
-        return str(self.widget.getvar(self.name))
+        return str(self.widget.tk.globalgetvar(self.name))
 
     def set(self, value):
-        self.widget.setvar(self.name, value)
+        self.widget.tk.globalsetvar(self.name, value)
 
     def trace_add(self, mode, callback):
         command = self.widget.register(callback)
