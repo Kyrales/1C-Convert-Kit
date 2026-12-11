@@ -8,6 +8,7 @@
 import os
 import sys
 import shutil
+import stat
 import tempfile
 import time
 from abc import ABC, abstractmethod
@@ -680,7 +681,56 @@ class BaseConverter(ABC):
         if not self.silent:
             self.logger.info(f"{stage}: {percent}%")
 
-    def _maybe_clean_dir(self, path: Path, env_key: str, flag_name: str) -> None:
+    def _validate_output_cleanup(
+        self, path: Path, flag_name: str, protected_paths: Tuple[Path, ...]
+    ) -> None:
+        if self.env_vars.get(flag_name, '0') != '1':
+            return
+        destination = path.resolve()
+        if destination == destination.parent:
+            raise ValidationError(f"Очистка корневого каталога запрещена ({flag_name}=1): {path}")
+        for protected in protected_paths:
+            absolute = Path(os.path.abspath(protected))
+            if absolute.resolve() in destination.parents:
+                raise ValidationError(
+                    f"Нельзя очистить каталог назначения ({flag_name}=1): "
+                    f"{path} находится внутри используемого пути {protected}"
+                )
+            for candidate in (absolute, *absolute.parents):
+                resolved = candidate.resolve()
+                if resolved == destination or destination in resolved.parents:
+                    raise ValidationError(
+                        f"Нельзя очистить каталог назначения ({flag_name}=1): "
+                        f"{path} содержит используемый путь {protected}"
+                    )
+
+    def _validate_export_entry(self, path: Path) -> None:
+        try:
+            entry = path.lstat()
+        except FileNotFoundError:
+            return
+        if (
+            stat.S_ISLNK(entry.st_mode)
+            or getattr(entry, 'st_reparse_tag', None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+            or (stat.S_ISREG(entry.st_mode) and entry.st_nlink > 1)
+        ):
+            raise ValidationError(f"Нельзя записать результат по ссылке: {path}")
+
+    def _validate_export_tree(self, path: Path) -> None:
+        for child in path.iterdir():
+            self._validate_export_entry(child)
+            if child.is_dir():
+                self._validate_export_tree(child)
+
+    def _validate_export_path(self, path: Path) -> None:
+        absolute_path = path.absolute()
+        for parent in reversed(absolute_path.parents):
+            self._validate_export_entry(parent)
+        self._validate_export_entry(absolute_path)
+
+    def _maybe_clean_dir(
+        self, path: Path, env_key: str, flag_name: str, *, strict: bool = False,
+    ) -> None:
         """
         Очищает содержимое каталога, если соответствующая переменная окружения установлена в '1'.
         
@@ -688,6 +738,7 @@ class BaseConverter(ABC):
             path: Каталог, который потенциально нужно очистить
             env_key: Имя переменной окружения-флага (например, 'V8_CONF_CLEAN_DST')
             flag_name: Имя флага для логирования (обычно совпадает с env_key)
+            strict: Останавливает выгрузку, если элемент каталога не удалось удалить
         """
         if self.env_vars.get(env_key, '0') != '1':
             return
@@ -699,8 +750,9 @@ class BaseConverter(ABC):
                         _ = child.unlink()
                     else:
                         _ = shutil.rmtree(child)
-                except Exception:
-                    pass
+                except Exception as error:
+                    if strict:
+                        raise ValidationError(f"Не удалось очистить каталог назначения: {child}. {error}") from error
         else:
             _ = path.mkdir(parents=True, exist_ok=True)
 

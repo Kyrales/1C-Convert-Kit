@@ -138,7 +138,7 @@ class ExtensionConverter(BaseConverter):
         # Для конвертации в XML или EDT
         elif script_name in ['ext2xml', 'ext2edt']:
             # Для XML и EDT нужна директория, а не файл
-            if dst_path_obj.suffix:
+            if dst_path_obj.is_file():
                 raise ValidationError(
                     f"V8_DST_PATH должен указывать на директорию для {script_name}, " +
                     f"а не на файл. Получено: {self.dst_path}"
@@ -691,6 +691,17 @@ class ExtensionConverter(BaseConverter):
         # Проверяем что temp_dir создана
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
         
+        output_dir = Path(self.dst_path)
+        self._validate_export_path(output_dir)
+        protected_paths = (Path(self.src_path), self.temp_dir)
+        if self.base_ib:
+            is_server, _, base_path = parse_ib_reference(self.base_ib)
+            if not is_server:
+                protected_paths += (Path(base_path or self.base_ib),)
+        elif self.base_config:
+            protected_paths += (Path(self.base_config),)
+        self._validate_output_cleanup(output_dir, 'V8_EXT_CLEAN_DST', protected_paths)
+
         try:
             # Этап 1: Подготовка базовой ИБ
             self.log_info("Этап 1/3: Подготовка базовой ИБ...")
@@ -739,15 +750,13 @@ class ExtensionConverter(BaseConverter):
             self.report_progress("Расширение загружено", 60)
             
             # Этап 3: Выгружаем в целевой формат
+            self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST', strict=True)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            self._validate_export_tree(output_dir)
+
             if target_format == "XML":
                 self.start_stage("Этап 3/3: Выгрузка расширения в XML...")
                 self.report_progress("Выгрузка в XML", 70)
-                
-                # Определяем имя выходной директории
-                cfe_name = Path(self.src_path).stem
-                output_dir = Path(self.dst_path) / cfe_name
-                self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST')
-                output_dir.mkdir(parents=True, exist_ok=True)
                 
                 dump_log_file = self.temp_dir / 'dump_xml.log'
                 
@@ -789,12 +798,6 @@ class ExtensionConverter(BaseConverter):
             else:  # EDT
                 self.start_stage("Этап 3/3: Выгрузка расширения в EDT...")
                 self.report_progress("Выгрузка в EDT", 70)
-                
-                # Определяем имя выходной директории
-                cfe_name = Path(self.src_path).stem
-                output_dir = Path(self.dst_path) / cfe_name
-                self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST')
-                output_dir.mkdir(parents=True, exist_ok=True)
                 
                 # Сначала выгружаем в XML
                 temp_xml = self.temp_dir / 'tmp_xml'

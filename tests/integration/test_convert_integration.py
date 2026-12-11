@@ -21,6 +21,18 @@ from converters.base.tools import IbcmdToolWrapper, V8ToolWrapper
 from converters.base.converter import Logger
 
 
+def create_directory_link(link: Path, target: Path) -> None:
+    if os.name == 'nt':
+        result = subprocess.run(
+            ['cmd.exe', '/c', 'mklink', '/J', str(link), str(target)],
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            pytest.skip('Не удалось создать junction для проверки назначения')
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 class TestConversionIntegration:
     """Интеграционные тесты конвертации"""
     
@@ -306,7 +318,7 @@ class TestConversionIntegration:
         print(f"[OK] Исходный путь: {merged_vars['V8_SRC_PATH']}")
         print(f"[OK] Выходной путь: {merged_vars['V8_DST_PATH']}")
     
-    def test_conf2xml_conversion(self):
+    def test_conf2xml_conversion(self, tmp_path):
         """
         Тест конвертации CF конфигурации в XML формат
         
@@ -329,13 +341,13 @@ class TestConversionIntegration:
         
         # Act: выполняем конвертацию
         env_files = [str(base_env), str(project_env)]
-        exit_code = run_conversion(env_files)
+        output_dir = tmp_path / 'configuration.xml-export'
+        exit_code = run_conversion(env_files, output_path=str(output_dir))
         
         # Assert: проверяем результат
         assert exit_code == 0, "Конвертация завершилась с ошибкой"
         
         # Проверяем создание XML файлов
-        output_dir = project_root / 'tests' / 'fixtures' / 'output' / 'demo_otus_edt'
         assert output_dir.exists(), f"Выходная директория не создана: {output_dir}"
         
         config_xml = output_dir / 'Configuration.xml'
@@ -392,7 +404,7 @@ class TestConversionIntegration:
         print(f"\n[OK] Конфигурация успешно сконвертирована в EDT")
         print(f"[OK] EDT проект создан: {output_dir.name}")
     
-    def test_ext2xml_conversion(self):
+    def test_ext2xml_conversion(self, tmp_path):
         """
         Тест конвертации CFE расширения в XML формат
         
@@ -415,17 +427,22 @@ class TestConversionIntegration:
         
         # Act: выполняем конвертацию
         env_files = [str(base_env), str(project_env)]
-        exit_code = run_conversion(env_files)
+        output_dir = tmp_path / 'extension.xml-export'
+        output_dir.mkdir()
+        marker = output_dir / 'existing.txt'
+        marker.write_text('existing', encoding='utf-8')
+        exit_code = run_conversion(env_files, output_path=str(output_dir))
         
         # Assert: проверяем результат
         assert exit_code == 0, "Конвертация завершилась с ошибкой"
         
         # Проверяем создание XML файлов
-        output_dir = project_root / 'tests' / 'fixtures' / 'output' / 'otusJenkinsExampleEDT.Колонтитулы'
         assert output_dir.exists(), f"Выходная директория не создана: {output_dir}"
         
         config_xml = output_dir / 'Configuration.xml'
         assert config_xml.exists(), f"Файл Configuration.xml не создан: {config_xml}"
+        assert not marker.exists()
+        assert not (output_dir / src_path.stem).exists()
         
         # Проверяем размер файла
         file_size = config_xml.stat().st_size
@@ -434,7 +451,7 @@ class TestConversionIntegration:
         print(f"\n[OK] Расширение успешно сконвертировано в XML")
         print(f"[OK] Размер Configuration.xml: {file_size / 1024:.2f} КБ")
     
-    def test_ext2edt_conversion(self):
+    def test_ext2edt_conversion(self, tmp_path):
         """
         Тест конвертации CFE расширения в EDT проект
         
@@ -457,17 +474,18 @@ class TestConversionIntegration:
         
         # Act: выполняем конвертацию
         env_files = [str(base_env), str(project_env)]
-        exit_code = run_conversion(env_files)
+        output_dir = tmp_path / 'extension.edt-project'
+        exit_code = run_conversion(env_files, output_path=str(output_dir))
         
         # Assert: проверяем результат
         assert exit_code == 0, "Конвертация завершилась с ошибкой"
         
         # Проверяем создание EDT проекта
-        output_dir = project_root / 'tests' / 'fixtures' / 'output' / 'otusJenkinsExampleEDT.Колонтитулы'
         assert output_dir.exists(), f"Выходная директория не создана: {output_dir}"
         
         project_file = output_dir / '.project'
         assert project_file.exists(), f"Файл .project не создан: {project_file}"
+        assert not (output_dir / src_path.stem).exists()
         
         dt_inf = output_dir / 'DT-INF'
         assert dt_inf.exists(), f"Папка DT-INF не создана: {dt_inf}"
@@ -1317,12 +1335,11 @@ class TestConversionIntegration:
             f.write('V8_CONF_CLEAN_DST=1\n')
         exit_code = run_conversion([str(base_env), str(tmp_env1)])
         assert exit_code == 0, "Конвертация CF -> XML завершилась с ошибкой"
-        cf_xml_project_dir = cf_xml_dir / src_cf.stem
-        assert (cf_xml_project_dir / 'Configuration.xml').exists(), "Configuration.xml не создан при CF -> XML"
+        assert (cf_xml_dir / 'Configuration.xml').exists(), "Configuration.xml не создан при CF -> XML"
         ib_dir = self.output_dir / 'ib_from_cf_ibcmd'
         self._create_file_ib_from_xml(
             base_env=base_env,
-            src_xml=cf_xml_project_dir,
+            src_xml=cf_xml_dir,
             ib_dir=ib_dir,
             env_name='conf2ib_from_cf_xml.env',
             error_message="Создание файловой ИБ из XML завершилось с ошибкой"
@@ -1505,53 +1522,228 @@ class TestConversionIntegration:
         assert (project_dir / 'DT-INF').exists(), "DT-INF не найден в EDT проекте"
         assert (project_dir / 'src').exists(), "src не найден в EDT проекте"
 
-    def test_conf2xml_clean_dst_on(self):
-        """
-        Очистка каталога назначения при V8_CONF_CLEAN_DST=1
-        """
+    @pytest.mark.parametrize("tool", ["designer", "ibcmd"])
+    @pytest.mark.parametrize("clean", ["0", "1"])
+    def test_conf2xml_clean_dst(self, tmp_path, tool, clean):
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
-        cf_file = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'demo_otus_edt.cf'
-        dst_root = self.output_dir
-        subdir = dst_root / 'demo_otus_edt'
-        subdir.mkdir(parents=True, exist_ok=True)
-        junk = subdir / 'should_be_removed.txt'
-        with open(junk, 'w', encoding='utf-8') as f:
-            f.write('junk')
-        tmp_env = self.output_dir / 'conf2xml_clean_on.env'
-        with open(tmp_env, 'w', encoding='utf-8') as f:
-            f.write('ScriptName=conf2xml\n')
-            f.write(f'V8_SRC_PATH="{str(cf_file)}"\n')
-            f.write(f'V8_DST_PATH="{str(dst_root)}"\n')
-            f.write('V8_CONF_CLEAN_DST=1\n')
-        exit_code = run_conversion([str(base_env), str(tmp_env)])
-        assert exit_code == 0
-        assert not junk.exists(), "Файл не удален при очистке каталога назначения"
-        config_xml = subdir / 'Configuration.xml'
-        assert config_xml.exists()
+        cf_file = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
+        dst_dir = tmp_path / 'ERP_xml'
+        dst_dir.mkdir()
+        junk = dst_dir / 'existing.txt'
+        junk.write_text('existing', encoding='utf-8')
+        env_file = tmp_path / 'conf2xml.env'
+        env_file.write_text(
+            f'ScriptName=conf2xml\n'
+            f'V8_SRC_PATH="{cf_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            f'V8_CONVERT_TOOL={tool}\n'
+            f'V8_CONF_CLEAN_DST={clean}\n',
+            encoding='utf-8',
+        )
 
-    def test_conf2xml_clean_dst_off(self):
-        """
-        Без очистки каталога назначения при V8_CONF_CLEAN_DST=0
-        """
+        env_files = [str(base_env), str(env_file)]
+        assert run_conversion(env_files) == 0
+        assert (dst_dir / 'Configuration.xml').stat().st_size > 0
+        assert (dst_dir / 'ConfigDumpInfo.xml').stat().st_size > 0
+        assert not (dst_dir / cf_file.stem).exists()
+        assert junk.exists() == (clean == '0')
+        if tool == 'ibcmd' and clean == '0':
+            assert run_conversion(env_files) == 0
+            assert junk.read_text(encoding='utf-8') == 'existing'
+
+    @pytest.mark.parametrize(
+        "overlap", [
+            "source", "source_link", "nested_source_link", "source_link_into_destination",
+            "temp", "ibcmd_data",
+        ],
+    )
+    def test_conf2xml_refuses_to_clean_inputs(self, tmp_path, overlap, capsys):
         base_env = project_root / 'tests' / 'fixtures' / 'base_test.env'
-        cf_file = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'demo_otus_edt.cf'
-        dst_root = self.output_dir
-        subdir = dst_root / 'demo_otus_edt'
-        subdir.mkdir(parents=True, exist_ok=True)
-        junk = subdir / 'should_stay.txt'
-        with open(junk, 'w', encoding='utf-8') as f:
-            f.write('junk')
-        tmp_env = self.output_dir / 'conf2xml_clean_off.env'
-        with open(tmp_env, 'w', encoding='utf-8') as f:
-            f.write('ScriptName=conf2xml\n')
-            f.write(f'V8_SRC_PATH="{str(cf_file)}"\n')
-            f.write(f'V8_DST_PATH="{str(dst_root)}"\n')
-            f.write('V8_CONF_CLEAN_DST=0\n')
-        exit_code = run_conversion([str(base_env), str(tmp_env)])
-        assert exit_code == 0
-        assert junk.exists(), "Файл удален несмотря на V8_CONF_CLEAN_DST=0"
-        config_xml = subdir / 'Configuration.xml'
-        assert config_xml.exists()
+        fixture_cf = project_root / 'tests' / 'fixtures' / 'edt_xml' / 'ПустаяКонфигурация.cf'
+        dst_dir = tmp_path / 'xml'
+        dst_dir.mkdir()
+        src_dir = dst_dir if overlap == 'source' else tmp_path
+        if overlap in {'source_link', 'nested_source_link'}:
+            src_dir = tmp_path / 'sources'
+            src_dir.mkdir()
+        elif overlap == 'source_link_into_destination':
+            src_dir = dst_dir / 'sources'
+            src_dir.mkdir()
+        cf_file = shutil.copy2(fixture_cf, src_dir)
+        if overlap in {'source_link', 'nested_source_link'}:
+            create_directory_link(dst_dir / 'sources', src_dir)
+            src_parent = dst_dir
+            if overlap == 'nested_source_link':
+                src_parent = tmp_path / 'xml_alias'
+                create_directory_link(src_parent, dst_dir)
+            cf_file = src_parent / 'sources' / Path(cf_file).name
+        elif overlap == 'source_link_into_destination':
+            source_link = tmp_path / 'sources_alias'
+            create_directory_link(source_link, src_dir)
+            cf_file = source_link / Path(cf_file).name
+        temp_dir = (dst_dir if overlap == 'temp' else tmp_path) / 'temp'
+        marker = dst_dir / 'existing.txt'
+        marker.write_text('existing', encoding='utf-8')
+        env_file = tmp_path / 'conf2xml.env'
+        env_file.write_text(
+            f'ScriptName=conf2xml\n'
+            f'V8_SRC_PATH="{cf_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{temp_dir}"\n'
+            'V8_CONF_CLEAN_DST=1\n',
+            encoding='utf-8',
+        )
+        if overlap == 'ibcmd_data':
+            data_dir = dst_dir / 'ibcmd_data'
+            data_dir.mkdir()
+            (data_dir / 'existing.txt').write_text('ibcmd', encoding='utf-8')
+            with env_file.open('a', encoding='utf-8') as env:
+                env.write(f'V8_CONVERT_TOOL=ibcmd\nIBCMD_DATA="{data_dir}"\n')
+
+        assert run_conversion([str(base_env), str(env_file)]) == 1
+        assert 'V8_CONF_CLEAN_DST=1' in capsys.readouterr().out
+        assert Path(cf_file).read_bytes() == fixture_cf.read_bytes()
+        assert marker.read_text(encoding='utf-8') == 'existing'
+        assert not (dst_dir / 'Configuration.xml').exists()
+        if overlap == 'ibcmd_data':
+            assert (data_dir / 'existing.txt').read_text(encoding='utf-8') == 'ibcmd'
+
+    @pytest.mark.parametrize('mode', ['designer', 'ibcmd_staged', 'ibcmd_sync', 'name_collision'])
+    def test_conf2xml_rejects_conflicting_destination_entries(self, tmp_path, mode, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        cf_file = fixtures / 'edt_xml' / 'ПустаяКонфигурация.cf'
+        dst_dir = tmp_path / 'xml'
+        dst_dir.mkdir()
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        tool = 'designer' if mode == 'designer' else 'ibcmd'
+        env_file = tmp_path / 'conf2xml.env'
+        env_file.write_text(
+            'ScriptName=conf2xml\n'
+            f'V8_SRC_PATH="{cf_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            f'V8_CONVERT_TOOL={tool}\n'
+            'V8_CONF_CLEAN_DST=0\n',
+            encoding='utf-8',
+        )
+
+        env_files = [str(fixtures / 'base_test.env'), str(env_file)]
+        if mode == 'ibcmd_sync':
+            assert run_conversion(env_files) == 0
+            env_file.write_text(
+                env_file.read_text(encoding='utf-8').replace(str(cf_file), str(cf_file.with_name('demo_otus_edt.cf'))),
+                encoding='utf-8',
+            )
+        entry_names = {
+            'name_collision': 'Configuration.xml', 'ibcmd_sync': 'Catalogs',
+            'designer': 'Languages', 'ibcmd_staged': 'Languages',
+        }
+        entry = dst_dir / entry_names[mode]
+        if mode == 'name_collision':
+            entry.mkdir()
+        else:
+            create_directory_link(entry, outside)
+        capsys.readouterr()
+
+        assert run_conversion(env_files) == 1
+        assert str(entry) in capsys.readouterr().out
+        assert not list(outside.iterdir())
+        if mode == 'name_collision':
+            assert not list(entry.iterdir())
+
+    def test_conf2xml_reports_failed_cleanup(self, tmp_path, monkeypatch, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        cf_file = fixtures / 'edt_xml' / 'ПустаяКонфигурация.cf'
+        dst_dir = tmp_path / 'xml'
+        dst_dir.mkdir()
+        locked_file = dst_dir / 'locked.txt'
+        locked_file.write_text('keep', encoding='utf-8')
+        unlink = Path.unlink
+
+        def unlink_with_locked_file(path, *args, **kwargs):
+            if path == locked_file:
+                raise PermissionError('file in use')
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'unlink', unlink_with_locked_file)
+        env_file = tmp_path / 'conf2xml.env'
+        env_file.write_text(
+            'ScriptName=conf2xml\n'
+            f'V8_SRC_PATH="{cf_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            'V8_CONF_CLEAN_DST=1\n',
+            encoding='utf-8',
+        )
+
+        assert run_conversion([str(fixtures / 'base_test.env'), str(env_file)]) == 1
+        assert str(locked_file) in capsys.readouterr().out
+        assert not (dst_dir / 'Configuration.xml').exists()
+
+    @pytest.mark.parametrize('script_name', ['conf2xml', 'ext2xml', 'ext2edt'])
+    @pytest.mark.parametrize('clean', ['0', '1'])
+    @pytest.mark.parametrize('link_in_parent', [False, True])
+    def test_export_rejects_link_as_destination(self, tmp_path, script_name, clean, link_in_parent, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        source_name = ('ПустаяКонфигурация.cf' if script_name == 'conf2xml'
+                       else 'otusJenkinsExampleEDT.Колонтитулы.cfe')
+        source = fixtures / 'edt_xml' / source_name
+        link = tmp_path / 'destination'
+        target = tmp_path / 'outside'
+        dst_dir = link / 'project' if link_in_parent else link
+        external_output = target / 'project' if link_in_parent else target
+        external_output.mkdir(parents=True)
+        marker = external_output / 'keep.txt'
+        marker.write_text('keep', encoding='utf-8')
+        create_directory_link(link, target)
+        env_file = tmp_path / 'convert.env'
+        env_file.write_text(
+            f'ScriptName={script_name}\n'
+            f'V8_SRC_PATH="{source}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            f'V8_CONF_CLEAN_DST={clean}\n'
+            f'V8_EXT_CLEAN_DST={clean}\n',
+            encoding='utf-8',
+        )
+
+        assert run_conversion([str(fixtures / 'base_test.env'), str(env_file)]) == 1
+        assert str(link) in capsys.readouterr().out
+        assert list(external_output.iterdir()) == [marker]
+
+    @pytest.mark.parametrize('base_kind', ['V8_BASE_IB', 'V8_BASE_CONFIG'])
+    @pytest.mark.parametrize('destination_inside_base', [False, True])
+    def test_ext2xml_refuses_to_clean_base_input(self, tmp_path, base_kind, destination_inside_base, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        base_env = fixtures / 'base_test.env'
+        cfe_file = fixtures / 'edt_xml' / 'otusJenkinsExampleEDT.Колонтитулы.cfe'
+        if destination_inside_base:
+            base_input = tmp_path / 'base'
+            dst_dir = base_input / 'extensions'
+            marker = dst_dir / 'existing.txt'
+        else:
+            dst_dir = tmp_path / 'extensions'
+            base_input = dst_dir / 'base'
+            marker = base_input / 'existing.txt'
+        marker.parent.mkdir(parents=True)
+        marker.write_text('base', encoding='utf-8')
+        env_file = tmp_path / 'ext2xml.env'
+        env_file.write_text(
+            'ScriptName=ext2xml\n'
+            f'V8_SRC_PATH="{cfe_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            f'{base_kind}="{base_input}"\n'
+            'V8_EXT_CLEAN_DST=1\n',
+            encoding='utf-8',
+        )
+
+        assert run_conversion([str(base_env), str(env_file)]) == 1
+        assert 'V8_EXT_CLEAN_DST=1' in capsys.readouterr().out
+        assert list(marker.parent.iterdir()) == [marker]
+        assert not (dst_dir / 'Configuration.xml').exists()
 
     def test_conf2cf_from_xml_with_ibcmd_when_available(self):
         """
