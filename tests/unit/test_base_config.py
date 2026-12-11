@@ -29,7 +29,8 @@ def test_base_config_loads_correct_format_and_applies(tmp_path, kind):
     v8.load_config_from_files.return_value = 0
     v8.update_database_configuration.return_value = 0
     edt = Mock()
-    def export(project_path, xml_path, workspace_path):
+    def export(edt_project, xml_output, workspace):
+        xml_path = xml_output
         xml_path.mkdir(parents=True, exist_ok=True)
         (xml_path / 'Configuration.xml').write_text(xml)
         return 0

@@ -1943,7 +1943,7 @@ def prepare_base_infobase(
                     raise ToolNotFoundError("Для V8_BASE_CONFIG в формате EDT нужен EDTCLI_TOOL")
                 xml_path = temp_dir / 'base_configuration_xml'
                 result = edt_tool.export_to_xml(
-                    project_path=config_path, xml_path=xml_path, workspace_path=temp_dir / 'base_configuration_ws',
+                    edt_project=config_path, xml_output=xml_path, workspace=temp_dir / 'base_configuration_ws',
                 )
                 if result != 0:
                     raise ToolExecutionError("Ошибка экспорта базовой конфигурации EDT", temp_dir=temp_dir)
