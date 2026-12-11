@@ -722,6 +722,12 @@ class BaseConverter(ABC):
             if child.is_dir():
                 self._validate_export_tree(child)
 
+    def _validate_export_path(self, path: Path) -> None:
+        absolute_path = path.absolute()
+        for parent in reversed(absolute_path.parents):
+            self._validate_export_entry(parent)
+        self._validate_export_entry(absolute_path)
+
     def _maybe_clean_dir(
         self, path: Path, env_key: str, flag_name: str, *, strict: bool = False,
     ) -> None:
