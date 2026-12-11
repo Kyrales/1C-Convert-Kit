@@ -1609,39 +1609,94 @@ class TestConversionIntegration:
         if overlap == 'ibcmd_data':
             assert (data_dir / 'existing.txt').read_text(encoding='utf-8') == 'ibcmd'
 
-    def test_conf2xml_ibcmd_does_not_write_through_destination_link(self, tmp_path, capsys):
+    @pytest.mark.parametrize('mode', ['designer', 'ibcmd_staged', 'ibcmd_sync', 'name_collision'])
+    def test_conf2xml_rejects_conflicting_destination_entries(self, tmp_path, mode, capsys):
         fixtures = project_root / 'tests' / 'fixtures'
         cf_file = fixtures / 'edt_xml' / 'ПустаяКонфигурация.cf'
         dst_dir = tmp_path / 'xml'
         dst_dir.mkdir()
         outside = tmp_path / 'outside'
         outside.mkdir()
-        create_directory_link(dst_dir / 'Languages', outside)
+        tool = 'designer' if mode == 'designer' else 'ibcmd'
         env_file = tmp_path / 'conf2xml.env'
         env_file.write_text(
             'ScriptName=conf2xml\n'
             f'V8_SRC_PATH="{cf_file}"\n'
             f'V8_DST_PATH="{dst_dir}"\n'
             f'V8_TEMP="{tmp_path / "temp"}"\n'
-            'V8_CONVERT_TOOL=ibcmd\n'
+            f'V8_CONVERT_TOOL={tool}\n'
             'V8_CONF_CLEAN_DST=0\n',
             encoding='utf-8',
         )
 
-        assert run_conversion([str(fixtures / 'base_test.env'), str(env_file)]) == 1
-        assert str(dst_dir / 'Languages') in capsys.readouterr().out
+        env_files = [str(fixtures / 'base_test.env'), str(env_file)]
+        if mode == 'ibcmd_sync':
+            assert run_conversion(env_files) == 0
+            env_file.write_text(
+                env_file.read_text(encoding='utf-8').replace(str(cf_file), str(cf_file.with_name('demo_otus_edt.cf'))),
+                encoding='utf-8',
+            )
+        entry_names = {
+            'name_collision': 'Configuration.xml', 'ibcmd_sync': 'Catalogs',
+            'designer': 'Languages', 'ibcmd_staged': 'Languages',
+        }
+        entry = dst_dir / entry_names[mode]
+        if mode == 'name_collision':
+            entry.mkdir()
+        else:
+            create_directory_link(entry, outside)
+        capsys.readouterr()
+
+        assert run_conversion(env_files) == 1
+        assert str(entry) in capsys.readouterr().out
         assert not list(outside.iterdir())
+        if mode == 'name_collision':
+            assert not list(entry.iterdir())
+
+    def test_conf2xml_reports_failed_cleanup(self, tmp_path, monkeypatch, capsys):
+        fixtures = project_root / 'tests' / 'fixtures'
+        cf_file = fixtures / 'edt_xml' / 'ПустаяКонфигурация.cf'
+        dst_dir = tmp_path / 'xml'
+        dst_dir.mkdir()
+        locked_file = dst_dir / 'locked.txt'
+        locked_file.write_text('keep', encoding='utf-8')
+        unlink = Path.unlink
+
+        def unlink_with_locked_file(path, *args, **kwargs):
+            if path == locked_file:
+                raise PermissionError('file in use')
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'unlink', unlink_with_locked_file)
+        env_file = tmp_path / 'conf2xml.env'
+        env_file.write_text(
+            'ScriptName=conf2xml\n'
+            f'V8_SRC_PATH="{cf_file}"\n'
+            f'V8_DST_PATH="{dst_dir}"\n'
+            f'V8_TEMP="{tmp_path / "temp"}"\n'
+            'V8_CONF_CLEAN_DST=1\n',
+            encoding='utf-8',
+        )
+
+        assert run_conversion([str(fixtures / 'base_test.env'), str(env_file)]) == 1
+        assert str(locked_file) in capsys.readouterr().out
         assert not (dst_dir / 'Configuration.xml').exists()
 
     @pytest.mark.parametrize('base_kind', ['V8_BASE_IB', 'V8_BASE_CONFIG'])
-    def test_ext2xml_refuses_to_clean_base_input(self, tmp_path, base_kind, capsys):
+    @pytest.mark.parametrize('destination_inside_base', [False, True])
+    def test_ext2xml_refuses_to_clean_base_input(self, tmp_path, base_kind, destination_inside_base, capsys):
         fixtures = project_root / 'tests' / 'fixtures'
         base_env = fixtures / 'base_test.env'
         cfe_file = fixtures / 'edt_xml' / 'otusJenkinsExampleEDT.Колонтитулы.cfe'
-        dst_dir = tmp_path / 'extensions'
-        base_input = dst_dir / 'base'
-        base_input.mkdir(parents=True)
-        marker = base_input / 'existing.txt'
+        if destination_inside_base:
+            base_input = tmp_path / 'base'
+            dst_dir = base_input / 'extensions'
+            marker = dst_dir / 'existing.txt'
+        else:
+            dst_dir = tmp_path / 'extensions'
+            base_input = dst_dir / 'base'
+            marker = base_input / 'existing.txt'
+        marker.parent.mkdir(parents=True)
         marker.write_text('base', encoding='utf-8')
         env_file = tmp_path / 'ext2xml.env'
         env_file.write_text(
@@ -1656,7 +1711,7 @@ class TestConversionIntegration:
 
         assert run_conversion([str(base_env), str(env_file)]) == 1
         assert 'V8_EXT_CLEAN_DST=1' in capsys.readouterr().out
-        assert list(base_input.iterdir()) == [marker]
+        assert list(marker.parent.iterdir()) == [marker]
         assert not (dst_dir / 'Configuration.xml').exists()
 
     def test_conf2cf_from_xml_with_ibcmd_when_available(self):

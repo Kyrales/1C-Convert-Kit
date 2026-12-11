@@ -749,8 +749,9 @@ class ExtensionConverter(BaseConverter):
             self.report_progress("Расширение загружено", 60)
             
             # Этап 3: Выгружаем в целевой формат
-            self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST')
+            self._maybe_clean_dir(output_dir, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST', strict=True)
             output_dir.mkdir(parents=True, exist_ok=True)
+            self._validate_export_tree(output_dir)
 
             if target_format == "XML":
                 self.start_stage("Этап 3/3: Выгрузка расширения в XML...")
