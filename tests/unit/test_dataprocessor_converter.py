@@ -245,3 +245,28 @@ def test_dp2edt_single_xml_copies_only_selected_object(tmp_path, monkeypatch):
     with pytest.raises(Exception):
         converter._do_convert()
     assert not (tmp_path / 'out').exists()
+
+
+
+def test_dp2edt_keeps_same_name_in_different_categories(tmp_path, monkeypatch):
+    source = tmp_path / 'xml'
+    for folder, kind in [('ExternalDataProcessors', 'ExternalDataProcessor'), ('ExternalReports', 'ExternalReport')]:
+        target = source / folder
+        target.mkdir(parents=True)
+        (target / 'Shared.xml').write_text(f'<MetaDataObject><{kind}><Properties><Name>Shared</Name></Properties></{kind}></MetaDataObject>')
+    converter = DataProcessorConverter({'ScriptName': 'dp2edt', 'V8_SRC_PATH': str(source),
+                                        'V8_DST_PATH': str(tmp_path / 'out')}, silent=True)
+    converter.temp_dir = tmp_path
+    def importer(**kwargs):
+        xml = kwargs['xml_source_path']
+        assert (xml / 'ExternalDataProcessors/Shared.xml').is_file()
+        assert (xml / 'ExternalReports/Shared.xml').is_file()
+        project = kwargs['edt_project_path']
+        project.mkdir()
+        (project / '.project').touch()
+        for folder in ('ExternalDataProcessors', 'ExternalReports'):
+            (project / 'src' / folder).mkdir(parents=True)
+            (project / 'src' / folder / 'Shared.mdo').touch()
+        return 0
+    monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', importer)
+    assert converter._do_convert() == 0

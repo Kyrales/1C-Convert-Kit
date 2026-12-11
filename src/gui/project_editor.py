@@ -65,6 +65,21 @@ class ProjectEditorDialog:
         # Загружаем базовый .env если есть
         self.base_env_params: "dict[str, str]" = self._load_base_env()
     
+    def _parameters_for_save(self, values: dict[str, object], script: str) -> dict[str, str]:
+        params = {'ScriptName': script}
+        original = {}
+        env_path = self.project_data.get('env_path')
+        if env_path:
+            original = load_env_file(str(env_path), silent=True) or {}
+        for param, info in self._get_script_params(script).items():
+            if not values.get(f'-CHK_{param}-'):
+                continue
+            value = str(values.get(f'-VAL_{param}-') or '')
+            inherited = info.get('required', False) and param not in original and value == self.base_env_params.get(param)
+            if value and not inherited:
+                params[param] = value
+        return params
+
     def _get_available_scripts(self) -> "list[str]":
         """Получает список доступных скриптов из params_descriptions"""
         if not self.params_descriptions:
@@ -1015,19 +1030,9 @@ class ProjectEditorDialog:
                 
                 # Собираем параметры
                 save_script_name: str = str(values['-SCRIPT-'])  # type: ignore[index]
-                params: "dict[str, str]" = {'ScriptName': save_script_name}
-                
+                params = self._parameters_for_save(values, save_script_name)
                 if save_script_name:
                     script_params = self._get_script_params(save_script_name)
-                    for param in script_params.keys():
-                        checkbox_key = f'-CHK_{param}-'
-                        value_key = f'-VAL_{param}-'
-                        
-                        if checkbox_key in values and values[checkbox_key]:  # type: ignore[operator]
-                            param_value: str = str(values[value_key])  # type: ignore[index]
-                            if param_value:
-                                params[param] = param_value
-                    
                     # Проверяем обязательные поля
                     missing_required: "list[str]" = []
                     for param, info in script_params.items():

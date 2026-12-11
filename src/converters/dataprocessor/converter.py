@@ -154,10 +154,13 @@ class DataProcessorConverter(BaseConverter):
             if not selected:
                 raise ValidationError(f"Не найдены внешние объекты: {source}")
             for descriptor, _, name in selected:
-                shutil.copy2(descriptor, xml / descriptor.name)
+                relative = Path(descriptor.name) if source.is_file() else descriptor.relative_to(source)
+                target = xml / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(descriptor, target)
                 sidecar = descriptor.with_suffix('')
                 if sidecar.is_dir():
-                    shutil.copytree(sidecar, xml / sidecar.name)
+                    shutil.copytree(sidecar, target.with_suffix(''))
         selected = self._find_processor_files(xml)
         if not selected:
             raise ToolExecutionError("Выгрузка не содержит внешних объектов", temp_dir=self.temp_dir)
