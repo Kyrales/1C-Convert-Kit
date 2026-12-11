@@ -501,18 +501,14 @@ class ExtensionConverter(BaseConverter):
                 # Используем ibcmd для выгрузки
                 self.log_info("Использование ibcmd для выгрузки расширения...")
                 
-                # Для ibcmd нужен путь к директории ИБ
-                if ib_connection.startswith('/F'):
-                    db_path = Path(ib_connection[2:])
-                else:
-                    db_path = Path(ib_connection)
-                
+                is_server, _, base = parse_ib_reference(ib_connection)
                 result = self.ibcmd_tool.save_config(
-                    db_path=db_path,
+                    db_path=Path('.') if is_server else Path(base or ib_connection),
                     output_file=output_file,
-                    extension_name=self.ext_name
+                    extension_name=self.ext_name,
+                    server_reference=ib_connection if is_server else None,
                 )
-                
+
                 if result != 0:
                     raise ToolExecutionError(
                         "Ошибка при выгрузке расширения через ibcmd",
@@ -605,7 +601,8 @@ class ExtensionConverter(BaseConverter):
                 result = self.ibcmd_tool.save_config(
                     db_path=db_path,
                     output_file=output_file,
-                    extension_name=self.ext_name
+                    extension_name=self.ext_name,
+                    server_reference=self.src_path if is_server else None,
                 )
                 
                 if result != 0:

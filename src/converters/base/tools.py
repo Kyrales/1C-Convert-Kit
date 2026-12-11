@@ -1039,7 +1039,8 @@ class IbcmdToolWrapper(ToolWrapper):
         self,
         db_path: Path,
         *,
-        use_server: bool = False
+        use_server: bool = False,
+        server_reference: Optional[str] = None,
     ) -> List[str]:
         """Возвращает параметры подключения ibcmd к файловой или серверной ИБ."""
         ibcmd_data = self.env_vars.get(
@@ -1048,7 +1049,14 @@ class IbcmdToolWrapper(ToolWrapper):
         )
         args = [f'--data={ibcmd_data}']
         if use_server:
-            ib_server, ib_name = self._resolve_server_ib()
+            if server_reference is None:
+                ib_server, ib_name = self._resolve_server_ib()
+            else:
+                server, host, name = parse_ib_reference(server_reference)
+                if not server:
+                    raise ToolExecutionError("Ожидалась ссылка на серверную ИБ для ibcmd")
+                ib_server = self.env_vars.get('V8_IB_SERVER') or host
+                ib_name = self.env_vars.get('V8_IB_NAME') or name
             if not ib_server or not ib_name:
                 raise ToolExecutionError(
                     "Не заданы сервер и имя базы данных для ibcmd"
@@ -1321,7 +1329,9 @@ class IbcmdToolWrapper(ToolWrapper):
         self,
         db_path: Path,
         output_dir: Path,
-        extension_name: Optional[str] = None
+        extension_name: Optional[str] = None,
+        *,
+        server_reference: Optional[str] = None,
     ) -> int:
         """
         Выгружает конфигурацию или расширение в XML файлы.
@@ -1346,49 +1356,17 @@ class IbcmdToolWrapper(ToolWrapper):
         else:
             self.logger.info(f"Выгрузка конфигурации в XML: {output_dir}...")
         
-        ibcmd_data = self.config_data_directory()
-        ib_user = self.env_vars.get('V8_IB_USER', '')
-        ib_pwd = self.env_vars.get('V8_IB_PWD', '')
-        ib_server, ib_name = self._resolve_server_ib()
-        
         export_flags = ['--force']
         if (output_dir / 'Configuration.xml').exists() and (output_dir / 'ConfigDumpInfo.xml').exists():
             export_flags.append('--sync')
-        
-        if ib_server and ib_name:
-            db_srv_dbms = self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')
-            db_srv_usr = self.env_vars.get('V8_DB_SRV_USR', '')
-            db_srv_pwd = self.env_vars.get('V8_DB_SRV_PWD', '')
-            
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'export',
-                f'--data={ibcmd_data}',
-                f'--dbms={db_srv_dbms}',
-                f'--db-server={ib_server}',
-                f'--db-name={ib_name}',
-                f'--db-user={db_srv_usr}',
-                f'--db-pwd={db_srv_pwd}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}'
-            ]
-        else:
-            # Используется только для файловых баз или для прямого указания пути к хранилищу данных автономного сервера
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'export',
-                f'--data={ibcmd_data}',
-                f'--db-path={db_path}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}'
-            ]
-        
+        cmd = [str(self.tool_path), 'infobase', 'config', 'export']
+        cmd.extend(self._infobase_connection_args(
+            db_path, use_server=server_reference is not None, server_reference=server_reference,
+        ))
         if extension_name:
             cmd.extend(['--extension', extension_name])
-        
         cmd.extend(export_flags)
         cmd.append(str(output_dir))
-        
         self._log_command(cmd)
         
         try:
@@ -1554,7 +1532,9 @@ class IbcmdToolWrapper(ToolWrapper):
         self, 
         db_path: Path, 
         output_file: Path,
-        extension_name: Optional[str] = None
+        extension_name: Optional[str] = None,
+        *,
+        server_reference: Optional[str] = None,
     ) -> int:
         """
         Сохраняет конфигурацию или расширение в файл.
@@ -1579,46 +1559,12 @@ class IbcmdToolWrapper(ToolWrapper):
         else:
             self.logger.info(f"Сохранение конфигурации в файл {output_file}...")
         
-        # Получаем путь к данным ibcmd
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
-        
-        # Получаем учетные данные
-        ib_user = self.env_vars.get('V8_IB_USER', '')
-        ib_pwd = self.env_vars.get('V8_IB_PWD', '')
-        
-        # Проверяем тип ИБ (файловая или серверная)
-        ib_server, ib_name = self._resolve_server_ib()
-        
-        if ib_server and ib_name:
-            db_srv_dbms = self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')
-            db_srv_usr = self.env_vars.get('V8_DB_SRV_USR', '')
-            db_srv_pwd = self.env_vars.get('V8_DB_SRV_PWD', '')
-            
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'save',
-                f'--data={ibcmd_data}',
-                f'--dbms={db_srv_dbms}',
-                f'--db-server={ib_server}',
-                f'--db-name={ib_name}',
-                f'--db-user={db_srv_usr}',
-                f'--db-pwd={db_srv_pwd}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}',
-                str(output_file)
-            ]
-        else:
-            # Файловая ИБ
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'save',
-                f'--data={ibcmd_data}',
-                f'--db-path={db_path}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}',
-                str(output_file)
-            ]
-        
+        cmd = [str(self.tool_path), 'infobase', 'config', 'save']
+        cmd.extend(self._infobase_connection_args(
+            db_path, use_server=server_reference is not None, server_reference=server_reference,
+        ))
+        cmd.append(str(output_file))
+
         # Добавляем параметр расширения если указан
         if extension_name:
             cmd.extend(['--extension', extension_name])

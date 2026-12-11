@@ -824,7 +824,7 @@ class ConfigurationConverter(BaseConverter):
         
         # Проверяем что temp_dir создана
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
-        if self.convert_tool == 'ibcmd' and self.src_path.startswith('/S'):
+        if script_name == 'ib2dt' and self.convert_tool == 'ibcmd' and self.src_path.startswith('/S'):
             self._set_server_ib_env(self.src_path)
         
         try:
@@ -860,13 +860,10 @@ class ConfigurationConverter(BaseConverter):
                 if self.convert_tool == 'ibcmd':
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 30)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
                     result = self.ibcmd_tool.export_config_to_files(
-                        db_path=db_path,
-                        output_dir=output_dir
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_dir=output_dir,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(
@@ -908,13 +905,10 @@ class ConfigurationConverter(BaseConverter):
                 if self.convert_tool == 'ibcmd':
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 40)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
                     result = self.ibcmd_tool.export_config_to_files(
-                        db_path=db_path,
-                        output_dir=temp_xml
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_dir=temp_xml,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(
@@ -957,13 +951,11 @@ class ConfigurationConverter(BaseConverter):
                 else:
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 30)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
+                    ib_dir = self._get_file_ib_path_from_value(self.src_path)
                     result = self.ibcmd_tool.save_config(
-                        db_path=db_path,
-                        output_file=output_file
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_file=output_file,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(

@@ -155,3 +155,25 @@ def test_clean_destination_rejects_source_or_workdir_overlap(tmp_path):
 
     assert converter.convert() == 1
     assert metadata.read_text(encoding='utf-8') == '<Configuration/>'
+
+def test_ibcmd_export_uses_selected_file_database(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from src.converters.base.tools import IbcmdToolWrapper
+
+    converter = ConfigurationConverter({
+        'V8_IB_SERVER': 'other-server', 'V8_IB_NAME': 'other-db',
+    }, silent=True)
+    wrapper = IbcmdToolWrapper(converter.env_vars, converter.logger)
+    wrapper.tool_path = tmp_path / 'ibcmd.exe'
+    wrapper.tool_path.touch()
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('src.converters.base.tools.subprocess.run', run)
+    db = tmp_path / 'file-db'
+    assert wrapper.export_config_to_files(db, tmp_path / 'xml') == 0
+    assert f'--db-path={db}' in commands[0]
+    assert not any(arg.startswith('--db-server=') for arg in commands[0])
