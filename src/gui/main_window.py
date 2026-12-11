@@ -574,7 +574,14 @@ class CyberpunkGUI:
             return
 
         script_lower = project["script"].lower()
-        if "2cf" in script_lower or "2cfe" in script_lower:
+        if script_lower == 'ib2dt':
+            new_path = sg.popup_get_file(
+                "Выберите файл выгрузки ИБ", save_as=True, default_extension='.dt',
+                file_types=(("DT Files", "*.dt"),), background_color=COLORS["bg"], text_color=COLORS["text"],
+            )
+            if new_path and not Path(new_path).suffix:
+                new_path += '.dt'
+        elif "2cf" in script_lower or "2cfe" in script_lower:
             new_path = sg.popup_get_file(  # type: ignore[attr-defined]
                 "Выберите файл для сохранения",
                 save_as=True,

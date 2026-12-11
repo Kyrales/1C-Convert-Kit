@@ -147,7 +147,7 @@
 ## Полезные команды
 
 ```powershell
-python src/gui/main.py
+python -m src.gui.main
 python src/core/convert.py --env projects\MyProject
 python src/core/convert.py --env projects\MyProject --output F:\Output\result.cf
 pytest tests\

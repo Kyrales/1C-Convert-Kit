@@ -46,7 +46,7 @@ run_gui.cmd
 ./run_gui.sh
 
 # Или напрямую
-python src/gui/main.py
+python -m src.gui.main
 ```
 
 ---

@@ -1,3 +1,4 @@
 #!/bin/bash
-cd "$(dirname "$0")"
-python3 src/gui/main.py
+set -e
+cd -- "$(dirname -- "$0")"
+exec python3 -m src.gui.main

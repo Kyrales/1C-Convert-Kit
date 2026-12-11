@@ -201,7 +201,7 @@ python src/core/convert.py --env projects/MyProject/project.env --output C:/Outp
 
 1. Запустите GUI приложение:
    ```bash
-   python src/gui/main.py
+   python -m src.gui.main
    # или
    run_gui.cmd  # Windows
    ./run_gui.sh # Linux/Mac

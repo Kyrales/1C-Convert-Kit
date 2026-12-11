@@ -77,7 +77,7 @@ cd 1c-convert-kit
 pip install -r requirements.txt
 
 # Запустить GUI
-python src/gui/main.py
+python -m src.gui.main
 # или
 run_gui.cmd  # для Windows
 ./run_gui.sh # для Linux/Mac
@@ -95,7 +95,7 @@ run_gui.cmd  # для Windows
    # или
    run_gui.sh  # для Linux
    # или
-   python src/gui/main.py
+   python -m src.gui.main
    ```
 
 2. **Настройте базовую конфигурацию (опционально)**

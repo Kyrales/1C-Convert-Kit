@@ -160,7 +160,7 @@ V8_IB_UPDATE=1
 Через GUI:
 
 ```powershell
-python src\gui\main.py
+python -m src.gui.main
 ```
 
 Также можно использовать `run_gui.cmd` или `run_gui.sh` из корня репозитория.
