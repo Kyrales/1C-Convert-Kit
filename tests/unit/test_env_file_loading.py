@@ -164,3 +164,13 @@ class TestEnvFileLoading:
             assert result['V8_COMMAND'] == '/C "echo test=value"'
         finally:
             Path(temp_path).unlink()
+
+def test_project_env_conflict_blocks_cli_and_gui(tmp_path, capsys):
+    from src.core.convert import run_conversion
+    project = tmp_path / 'project.env'
+    project.write_text('ScriptName=conf2xml', encoding='utf-8')
+    (tmp_path / '.env').write_text('invalid', encoding='utf-8')
+
+    assert run_conversion([str(project)], project_dir=tmp_path) == 1
+    assert 'project.env' in capsys.readouterr().out
+    assert (tmp_path / '.env').read_text() == 'invalid'

@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import shutil
+import os
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +18,7 @@ if TYPE_CHECKING:
     from .project_scanner import GroupDict, ProjectDict, TreeIndex, TreeItem
 
 from .sg_import import sg
-from ..core.convert import load_env_file
+from ..core.convert import load_env_file, project_env_file
 from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DIR, SCRIPT_DIR, VERSION
 from .conversion_runner import ConversionRunner
 from .project_editor import ProjectEditorDialog
@@ -713,21 +715,21 @@ class CyberpunkGUI:
 
         try:
             original_folder = Path(project["path"])
+            old_env = project_env_file(original_folder)
+            params = result["params"]
+            if not isinstance(params, dict):
+                raise ValueError("Не удалось получить параметры проекта")
             new_name = str(result["name"])
             new_script = str(result["script"])
             new_folder = original_folder.parent / new_name
-            if original_folder != new_folder:
-                _ = original_folder.rename(new_folder)
-            for old_env in new_folder.glob("*.env"):
-                old_env.unlink()
-            params = result["params"]
-            if isinstance(params, dict) and all(isinstance(key, str) and isinstance(value, str) for key, value in params.items()):
-                env_filename = f"{self._sanitize_filename(new_name)}_{new_script}.env"
-                self._save_env_file(new_folder / env_filename, params)
+            env_filename = f"{self._sanitize_filename(new_name)}_{new_script}.env"
+            self._replace_project_env(old_env, new_folder, env_filename, params)
             self.scan_projects()
             self._select_item_by_path(new_folder)
             self.update_table()
             _ = self.log_output.print(f'✓ Проект "{new_name}" успешно изменен\n', text_color=COLORS["success"], end="")  # type: ignore[attr-defined, union-attr]
+        except ValueError as error:
+            sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
         except Exception as error:
             _ = sg.popup_error(f"Ошибка изменения проекта: {error}", background_color=COLORS["bg"], text_color=COLORS["error"])  # type: ignore[attr-defined]
 
@@ -945,6 +947,39 @@ class CyberpunkGUI:
                 break
         _ = window.close()  # type: ignore[attr-defined]
         return result
+
+    def _replace_project_env(
+        self, old_env: Path, folder: Path, filename: str, params: dict[str, str],
+    ) -> None:
+        original = old_env.parent
+        fd, name = tempfile.mkstemp(dir=original, suffix=".tmp")
+        os.close(fd)
+        staged = Path(name)
+        renamed = False
+        try:
+            self._save_env_file(staged, params)
+            if original != folder:
+                original.rename(folder)
+                renamed = True
+                staged = folder / staged.name
+            destination = folder / filename
+            previous = folder / old_env.name
+            if destination != previous and os.path.lexists(destination):
+                raise FileExistsError(destination)
+            staged.replace(destination)
+            if destination != previous:
+                try:
+                    previous.unlink()
+                except OSError:
+                    destination.unlink()
+                    raise
+        except Exception:
+            if renamed:
+                folder.rename(original)
+                staged = original / staged.name
+            raise
+        finally:
+            staged.unlink(missing_ok=True)
 
     def _save_env_file(self, env_path: Path, params: dict[str, str]) -> None:
         with open(env_path, "w", encoding="utf-8") as file:

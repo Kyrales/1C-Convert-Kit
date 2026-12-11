@@ -266,7 +266,21 @@ def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict
     return merged_vars
 
 
-def run_conversion(env_files: List[str], output_path: Optional[str] = None, debug: bool = False) -> int:
+def project_env_file(project_dir: Path) -> Path:
+    files = sorted(
+        path for path in project_dir.iterdir()
+        if path.is_file() and os.path.normcase(path.name).endswith('.env')
+    )
+    if len(files) != 1:
+        names = ', '.join(path.name for path in files) or 'файлы отсутствуют'
+        raise ValueError(f'В проекте {project_dir} должен быть один .env: {names}')
+    return files[0]
+
+
+def run_conversion(
+    env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
+    *, project_dir: Optional[Path] = None,
+) -> int:
     """
     Запускает конвертацию используя Python конвертеры
     
@@ -279,6 +293,12 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
         int: код возврата (0 - успех, 1 - ошибка)
     """
     # Получаем абсолютные пути к .env файлам
+    if project_dir is not None:
+        try:
+            project_env_file(project_dir)
+        except (OSError, ValueError) as error:
+            logger.warning(str(error))
+            return 1
     env_files_abs: List[str] = [os.path.abspath(f) for f in env_files]
     
     # Загружаем и объединяем переменные из всех .env файлов
@@ -416,6 +436,7 @@ def main() -> None:
     script_dir = Path(__file__).parent.parent.parent  # Корень проекта
     projects_dir = script_dir / 'projects'
     
+    project_dir = None
     if not project_path_arg:
         # Если путь не указан, ищем все .env в папке projects
         logger.info(f"Параметр --env не указан, поиск .env файлов в: {projects_dir}")
@@ -450,8 +471,18 @@ def main() -> None:
         else:
             logger.warning(f"Базовый .env файл не найден в: {projects_dir}")
         
-        # 2. Затем ищем все .env файлы в папке проекта
-        project_env_files = find_env_files(str(project_path))
+        selected_dir = project_path if project_path.is_dir() else project_path.parent
+        if selected_dir.resolve() == projects_dir.resolve():
+            project_env_files = find_env_files(str(project_path))
+            all_env_files.clear()
+        else:
+            project_dir = selected_dir
+            try:
+                env_file = project_env_file(project_dir)
+            except (OSError, ValueError) as error:
+                logger.warning(str(error))
+                sys.exit(1)
+            project_env_files = [str(env_file)] if project_path.is_dir() or project_path == env_file else []
         if not project_env_files:
             logger.error(f"Не найдено .env файлов в папке проекта: {project_path}")
             sys.exit(1)
@@ -463,7 +494,7 @@ def main() -> None:
         sys.exit(1)
     
     # Запускаем конвертацию
-    exit_code = run_conversion(all_env_files, output_arg, debug_arg)
+    exit_code = run_conversion(all_env_files, output_arg, debug_arg, project_dir=project_dir)
     sys.exit(exit_code)
 
 
