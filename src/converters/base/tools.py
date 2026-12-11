@@ -36,7 +36,7 @@ def find_edt_tool(env_vars: Mapping[str, str]) -> Optional[Tuple[str, Path]]:
         if not match:
             continue
         installed = tuple(int(part) for part in match[1].split('.'))
-        if requested and installed != requested:
+        if requested and installed[:len(requested)] != requested:
             continue
         tool = directory / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
         if tool.is_file():

@@ -276,6 +276,10 @@ class DataProcessorConverter(BaseConverter):
         Raises:
             ToolExecutionError: Если ошибка при конвертации файла
         """
+        output_names = [f'{name}{extension}'.casefold() for _, extension, name in processor_files]
+        if len(output_names) != len(set(output_names)):
+            raise ValidationError("Повтор имён выходных файлов внешних объектов")
+
         # Создаем выходную директорию
         output_dir.mkdir(parents=True, exist_ok=True)
         

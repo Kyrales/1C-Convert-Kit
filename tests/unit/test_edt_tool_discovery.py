@@ -51,3 +51,15 @@ def test_missing_cli_does_not_use_other_path_tools(tmp_path, monkeypatch):
     monkeypatch.setenv('PROGRAMW6432', str(tmp_path))
     monkeypatch.setenv('PATH', str(tmp_path))
     assert find_edt_tool({'V8_EDT_VERSION': '2025.2.3'}) is None
+
+
+@pytest.mark.parametrize('requested,expected', [('2026.2.2', '2026.2.2.15'), ('2026.2.2.15', '2026.2.2.15'), ('2026.2.20', '2026.2.20')])
+def test_discovery_matches_numeric_version_prefix(tmp_path, monkeypatch, requested, expected):
+    monkeypatch.setenv('PROGRAMW6432', str(tmp_path))
+    for version in ('2026.2.2.3', '2026.2.2.15', '2026.2.20'):
+        tool = tmp_path / '1C/1CE/components' / f'1c-edt-{version}' / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
+        tool.parent.mkdir(parents=True)
+        tool.touch()
+    result = find_edt_tool({'V8_EDT_VERSION': requested})
+    assert result is not None
+    assert result[1].parent.name == f'1c-edt-{expected}'

@@ -270,3 +270,21 @@ def test_dp2edt_keeps_same_name_in_different_categories(tmp_path, monkeypatch):
         return 0
     monkeypatch.setattr(converter.edt_tool, 'import_configuration_files_to_edt_project', importer)
     assert converter._do_convert() == 0
+
+
+@pytest.mark.parametrize('second_name', ['Object', 'object'])
+def test_batch_rejects_duplicate_output_before_conversion(tmp_path, monkeypatch, second_name):
+    converter = DataProcessorConverter({}, silent=True)
+    converter.temp_dir = tmp_path
+    calls = []
+    monkeypatch.setattr(converter.v8_tool, 'load_external_processor', lambda **kw: calls.append(kw))
+    output = tmp_path / 'output'
+    output.mkdir()
+    previous = output / 'Object.epf'
+    previous.write_bytes(b'previous')
+    with pytest.raises(ValidationError, match='Повтор'):
+        converter._process_files_batch([(tmp_path / 'a.xml', '.epf', 'Object'),
+                                        (tmp_path / 'b.xml', '.epf', second_name)], 'unused', output, 0, 100)
+    assert calls == []
+    assert previous.read_bytes() == b'previous'
+    assert list(output.iterdir()) == [previous]

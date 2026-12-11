@@ -79,10 +79,10 @@
 
 ```bash
 # Версия EDT (опционально)
-V8_EDT_VERSION=2024.2
+V8_EDT_VERSION=2026.2.2
 
 # Путь к 1cedtcli.exe (опционально, если не в PATH)
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 
 
 # Временная директория (опционально)
@@ -101,8 +101,8 @@ V8_SRC_PATH=f:\Projects\MyEDTProject
 V8_DST_PATH=f:\Reports\validation_report.txt
 
 # Опциональные параметры
-V8_EDT_VERSION=2024.2
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+V8_EDT_VERSION=2026.2.2
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 ## Примеры использования
@@ -157,8 +157,8 @@ V8_DST_PATH=f:\Reports\extension_validation.txt
 ScriptName=edt-validate
 V8_SRC_PATH=f:\Projects\MyProject
 V8_DST_PATH=f:\Reports
-V8_EDT_VERSION=2023.3
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2023.3\1cedtcli.exe
+V8_EDT_VERSION=2026.2.2
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 ## Формат отчета
@@ -238,7 +238,7 @@ EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2023.3\1cedtcli.exe
 1. Установите 1C:EDT
 2. Укажите путь к инструменту в .env файле:
    ```bash
-   EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
+   EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
    ```
 
 ### Проблема: Источник не является EDT проектом

@@ -351,6 +351,8 @@ def test_validation_publishes_only_current_report(tmp_path, monkeypatch, old, ge
     monkeypatch.setattr(converter, '_validate_edt_structure', lambda path: None)
     monkeypatch.setattr(converter, '_find_edt_tool', lambda: ('edtcli', 'cli'))
     monkeypatch.setattr(converter, '_parse_validation_report', lambda path: None)
+    warnings = []
+    monkeypatch.setattr(converter, 'log_warning', warnings.append)
     def run(cmd, **kwargs):
         output = Path(cmd[cmd.index('--file') + 1])
         if generated is not None:
@@ -368,6 +370,13 @@ def test_validation_publishes_only_current_report(tmp_path, monkeypatch, old, ge
         assert report.read_text(encoding='utf-8') == 'old'
     else:
         assert not report.exists()
+    retained = list(tmp_path.glob('.edt-report-*/*'))
+    if code != 0 and generated is not None:
+        assert len(retained) == 1
+        assert retained[0].read_text(encoding='utf-8') == generated
+        assert any(str(retained[0]) in message for message in warnings)
+    else:
+        assert retained == []
 
 
 def test_validation_counts_exact_severity(tmp_path, monkeypatch):
@@ -403,4 +412,6 @@ def test_report_publication_failure_preserves_previous(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         converter._do_convert()
     assert report.read_text(encoding='utf-8') == 'old'
-    assert not list(tmp_path.glob('.edt-report-*'))
+    retained = list(tmp_path.glob('.edt-report-*/*'))
+    assert len(retained) == 1
+    assert retained[0].read_text(encoding='utf-8') == 'fresh'

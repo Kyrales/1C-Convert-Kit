@@ -27,7 +27,7 @@ projects/
    V8_VERSION=8.5.1.1522
    V8_TOOL="C:\Program Files\1cv8\8.5.1.1522\bin\1cv8.exe"
    IBCMD_TOOL="C:\Program Files\1cv8\8.5.1.1522\bin\ibcmd.exe"
-   EDTCLI_TOOL="C:\Program Files\1C\1CE\components\1c-edt-2025.2.3\1cedtcli.exe"
+   EDTCLI_TOOL="C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe"
    V8_TEMP=C:\Temp\1c-convert-kit
    ```
 

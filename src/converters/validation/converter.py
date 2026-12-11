@@ -252,6 +252,7 @@ class ValidationConverter(BaseConverter):
         self.report_progress("Валидация EDT проекта", 0)
         
         report_workspace = None
+        current_report = None
         try:
             # 1. Определяем путь к отчету
             report_path = self._get_report_path()
@@ -345,7 +346,10 @@ class ValidationConverter(BaseConverter):
             raise
         finally:
             if report_workspace is not None:
-                shutil.rmtree(report_workspace, ignore_errors=True)
+                if current_report is not None and not current_report.is_symlink() and current_report.is_file():
+                    self.log_warning(f"Отчёт неуспешного запуска сохранён: {current_report}")
+                else:
+                    shutil.rmtree(report_workspace, ignore_errors=True)
     
     def _validate_edt_structure(self, edt_project: Path) -> None:
         """

@@ -32,7 +32,7 @@
 ScriptName=edt-validate
 V8_SRC_PATH=C:\Projects\MyConfiguration
 V8_DST_PATH=C:\Reports\validation_report.txt
-EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2025.2.3\1cedtcli.exe
+EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 ```
 
 Запуск:

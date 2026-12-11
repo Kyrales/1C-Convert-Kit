@@ -1,5 +1,6 @@
 """Проверки P2 на небольших артефактах с реальными инструментами 1С."""
 import sys
+import os
 from pathlib import Path
 
 import pytest
@@ -212,14 +213,39 @@ def test_conf2edt_repeated_real(tmp_path, small_base_formats, clean):
             assert sentinel.exists() == (clean == '0')
 
 
+def _server_test_settings():
+    """Серверные тесты с записью требуют отдельной настройки и явного разрешения."""
+    if os.environ.get('CONVERT_KIT_ALLOW_SERVER_WRITE') != '1':
+        pytest.skip('Серверная запись отключена: требуется CONVERT_KIT_ALLOW_SERVER_WRITE=1')
+    configured = os.environ.get('CONVERT_KIT_SERVER_TEST_ENV', '')
+    if not configured or not Path(configured).is_file():
+        pytest.fail('Задайте CONVERT_KIT_SERVER_TEST_ENV: отдельный .env выделенной тестовой ИБ')
+    project = Path(configured).resolve()
+    if project == ROOT / 'projects' or ROOT / 'projects' in project.parents:
+        pytest.fail('Серверные тесты не используют .env из projects/: задайте отдельный тестовый файл')
+    target = load_env_file(str(project), silent=True) or {}
+    from converters.base.ib_utils import parse_ib_reference
+    server, host, name = parse_ib_reference(target.get('V8_DST_PATH', ''))
+    if not (server and host and name):
+        pytest.fail('В отдельном тестовом .env нужна серверная V8_DST_PATH')
+    if not all(target.get(key, '').strip() for key in ('V8_IB_SERVER', 'V8_IB_NAME')):
+        pytest.fail('В отдельном тестовом .env нужны V8_IB_SERVER и V8_IB_NAME для ibcmd')
+    return project, target
+
+
+def _server_test_tool_values():
+    values = load_env_file(str(ROOT / 'tests/fixtures/base_test.env'), silent=True) or {}
+    tool_keys = ('V8_TOOL', 'IBCMD_TOOL', 'EDTCLI_TOOL', 'V8_VERSION', 'V8_EDT_VERSION')
+    return {key: values[key] for key in tool_keys if key in values}
+
+
 @pytest.mark.parametrize('tool', ['designer', 'ibcmd'])
 @pytest.mark.parametrize('script', ['ext2xml', 'ext2edt'])
 def test_cfe_export_server_real(tmp_path, tool, script):
     from converters.base.ib_utils import parse_ib_reference
-    settings = ROOT / 'projects/base.env'
-    project = ROOT / 'projects/Demo/Демо_cf_в_server_ib_designer/Демо_cf_в_server_ib_designer_conf2ib.env'
-    base = load_env_file(str(settings), silent=True) or {}
-    target = load_env_file(str(project), silent=True) or {}
+    project, target = _server_test_settings()
+    settings = tmp_path / 'tools.env'
+    settings.write_text(''.join(f'{key}={value}\n' for key, value in _server_test_tool_values().items()), encoding='utf-8')
     reference = target.get('V8_DST_PATH', '')
     server, host, name = parse_ib_reference(reference)
     assert server and host and name, 'Нужна заданная пользователем серверная тестовая ИБ'
@@ -233,8 +259,8 @@ def test_cfe_export_server_real(tmp_path, tool, script):
     scenario.write_text(f'ScriptName={script}\nV8_CONVERT_TOOL={tool}\n'
                         f'V8_SRC_PATH={ROOT / "tests/fixtures/edt_xml/otusJenkinsExampleEDT.Колонтитулы.cfe"}\n'
                         f'V8_DST_PATH={output}\nV8_BASE_IB={reference}\n'
-                        f'V8_BASE_IB_DB_REF={reference}\nV8_BASE_IB_DB_SERVER={base.get("V8_IB_SERVER", "")}\n'
-                        f'V8_BASE_IB_DB_NAME={target.get("V8_IB_NAME") or base.get("V8_IB_NAME") or name}\n'
+                        f'V8_BASE_IB_DB_REF={reference}\nV8_BASE_IB_DB_SERVER={target["V8_IB_SERVER"]}\n'
+                        f'V8_BASE_IB_DB_NAME={target["V8_IB_NAME"]}\n'
                         f'V8_TEMP={tmp_path / "work"}\n', encoding='utf-8')
     assert run_conversion([str(settings), str(project), str(scenario)]) == 0
     assert (output / ('Configuration.xml' if script == 'ext2xml' else '.project')).is_file()
