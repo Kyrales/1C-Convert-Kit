@@ -53,6 +53,11 @@ def handle_control_keypress(event):
     """Обрабатывает Ctrl+букву, включая русскую раскладку Windows."""
     keycode = getattr(event, 'keycode', None)
     keysym = str(getattr(event, 'keysym', '')).lower()
+    keysym = {
+        'cyrillic_ef': 'a', 'ф': 'a', 'cyrillic_es': 'c', 'с': 'c',
+        'cyrillic_em': 'v', 'м': 'v', 'cyrillic_che': 'x', 'ч': 'x',
+        'cyrillic_en': 'y', 'н': 'y', 'cyrillic_ya': 'z', 'я': 'z',
+    }.get(keysym, keysym)
     actions = {65: 'select', 67: 'copy', 86: 'paste', 88: 'cut',
                89: 'redo', 90: 'undo'}
     action = actions.get(keycode) or {

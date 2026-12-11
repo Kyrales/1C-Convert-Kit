@@ -3,6 +3,8 @@
 import os
 from types import SimpleNamespace
 
+import pytest
+
 from src.gui.sg_import import sg
 from src.gui.text_shortcuts import install_text_shortcuts, handle_control_keypress
 
@@ -62,3 +64,13 @@ def test_entry_enabled_after_window_creation_has_undo():
         assert entry.get() == 'a'
     finally:
         window.close()
+
+
+@pytest.mark.parametrize('keysym,action', [('Cyrillic_ya', 'undo'), ('Cyrillic_en', 'redo'), ('я', 'undo'), ('н', 'redo')])
+def test_russian_undo_redo_when_tk_has_no_physical_keycode(keysym, action):
+    seen = []
+    history = SimpleNamespace(undo=lambda: seen.append('undo'), redo=lambda: seen.append('redo'))
+    widget = SimpleNamespace(_convert_kit_entry_history=history, cget=lambda name: 'normal')
+    result = handle_control_keypress(SimpleNamespace(widget=widget, keycode=0, keysym=keysym))
+    assert result == 'break'
+    assert seen == [action]
