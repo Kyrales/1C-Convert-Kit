@@ -7,6 +7,7 @@
 - IB -> CF
 """
 
+import shutil
 from pathlib import Path
 from typing import Dict, Optional, Callable, Union
 
@@ -173,7 +174,7 @@ class ConfigurationConverter(BaseConverter):
                 )
         # Для конвертации в XML или EDT
         elif script_name in ['conf2xml', 'conf2edt']:
-            if dst_path_obj.suffix:
+            if dst_path_obj.is_file():
                 raise ValidationError(
                     message=f"V8_DST_PATH должен указывать на директорию для {script_name}, " +
                     f"а не на файл. Получено: {self.dst_path}"
@@ -689,7 +690,6 @@ class ConfigurationConverter(BaseConverter):
                         self.report_progress("Конвертация завершена", 100)
                         return 0
             elif script_name == 'conf2xml':
-                import shutil
                 dst_dir = Path(self.dst_path)
                 src_dir = Path(self.src_path)
                 if str(dst_dir.resolve()) == str(src_dir.resolve()):
@@ -1022,6 +1022,16 @@ class ConfigurationConverter(BaseConverter):
         # Проверяем что temp_dir создана
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
         
+        if target_format == "XML":
+            protected_paths = (Path(self.src_path), self.temp_dir)
+            if use_ibcmd_for_intermediate_steps:
+                ibcmd_data = self.ibcmd_tool.config_data_directory()
+                if ibcmd_data:
+                    protected_paths += (Path(ibcmd_data),)
+            self._validate_output_cleanup(
+                Path(self.dst_path), 'V8_CONF_CLEAN_DST', protected_paths,
+            )
+
         try:
             # Прямая загрузка CF в целевую ИБ
             if target_format == "IB":
@@ -1136,19 +1146,24 @@ class ConfigurationConverter(BaseConverter):
                     self.start_stage("Этап 3/3: Выгрузка конфигурации в XML...")
                 self.report_progress("Выгрузка в XML", 70)
                 
-                # Для XML сохраняем совместимость: V8_DST_PATH трактуется как корневой каталог,
-                # внутри которого создается папка с именем исходного CF.
-                cf_name = Path(self.src_path).stem
-                output_dir = Path(self.dst_path) / cf_name
+                output_dir = Path(self.dst_path)
                 self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
                 output_dir.mkdir(parents=True, exist_ok=True)
                 
                 dump_log_file = self.temp_dir / 'dump_xml.log'
+                export_dir = output_dir
                 
                 if self.convert_tool == 'ibcmd':
+                    # ibcmd принимает непустой каталог только для синхронизации существующей выгрузки.
+                    if any(output_dir.iterdir()) and not (
+                        (output_dir / 'Configuration.xml').is_file()
+                        and (output_dir / 'ConfigDumpInfo.xml').is_file()
+                    ):
+                        export_dir = self.temp_dir / 'tmp_xml'
+                        export_dir.mkdir()
                     result = self.ibcmd_tool.export_config_to_files(
                         db_path=temp_db,
-                        output_dir=output_dir
+                        output_dir=export_dir
                     )
                 else:
                     result = self.v8_tool.dump_config_to_files(
@@ -1164,12 +1179,21 @@ class ConfigurationConverter(BaseConverter):
                     )
                 
                 # Проверяем что XML файлы созданы
-                config_xml = output_dir / 'Configuration.xml'
+                config_xml = export_dir / 'Configuration.xml'
                 if not config_xml.exists():
                     raise ToolExecutionError(
                         f"Файл Configuration.xml не создан: {config_xml}",
                         temp_dir=self.temp_dir
                     )
+                if export_dir != output_dir:
+                    destination = output_dir.resolve()
+                    for exported in export_dir.rglob('*'):
+                        target = destination / exported.relative_to(export_dir)
+                        if target.is_symlink() or target.resolve() != target or (
+                            target.is_file() and target.stat().st_nlink > 1
+                        ):
+                            raise ValidationError(f"Нельзя записать XML по ссылке: {target}")
+                    shutil.copytree(export_dir, output_dir, dirs_exist_ok=True)
                 
                 self.end_stage(f"Конфигурация успешно выгружена в XML: {output_dir}")
                 
