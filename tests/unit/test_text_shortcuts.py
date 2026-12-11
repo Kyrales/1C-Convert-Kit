@@ -74,3 +74,76 @@ def test_russian_undo_redo_when_tk_has_no_physical_keycode(keysym, action):
     result = handle_control_keypress(SimpleNamespace(widget=widget, keycode=0, keysym=keysym))
     assert result == 'break'
     assert seen == [action]
+
+
+@pytest.mark.parametrize('picker', ['popup_get_file', 'popup_get_folder'])
+@pytest.mark.parametrize('accept', [True, False])
+def test_path_popup_undo_redo_and_returned_value(picker, accept):
+    parent = sg.Window('parent', [[sg.Text('Parent')]], finalize=True)
+    results = []
+    errors = []
+    initial = 'initial-path'
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+    try:
+        install_text_shortcuts(parent)
+
+        def edit_popup():
+            import tkinter as tk
+            entry = next(widget for widget in descendants(parent.TKroot._root())
+                         if isinstance(widget, tk.Entry) and widget.get() == initial)
+            popup_root = entry.winfo_toplevel()
+            try:
+                entry.focus_force()
+                popup_root.update()
+                entry.insert('end', '-edit')
+                results.append(entry.get())
+                if os.name == 'nt':
+                    entry.event_generate('<Control-KeyPress>', keycode=90)
+                else:
+                    entry.event_generate('<Control-KeyPress-z>')
+                results.append(entry.get())
+                if os.name == 'nt':
+                    entry.event_generate('<Control-KeyPress>', keycode=89)
+                else:
+                    entry.event_generate('<Control-KeyPress-y>')
+                results.append(entry.get())
+            except Exception as error:
+                errors.append(error)
+            finally:
+                button = next(widget for widget in descendants(popup_root)
+                              if isinstance(widget, tk.Button) and widget.cget('text') == ('Ok' if accept else 'Cancel'))
+                button.invoke()
+
+        parent.TKroot.after(100, edit_popup)
+        selected = getattr(sg, picker)('Выберите путь', default_path=initial)
+        assert not errors
+        assert results == [initial + '-edit', initial, initial + '-edit']
+        assert selected == (initial + '-edit' if accept else None)
+    finally:
+        parent.close()
+
+
+def test_dynamic_entry_destruction_preserves_existing_variable():
+    import gc
+    import tkinter as tk
+    from src.gui.text_shortcuts import prepare_text_widget
+
+    window = sg.Window('variable-owner', [[sg.Text('Parent')]], finalize=True)
+    try:
+        original = tk.StringVar(master=window.TKroot, value='keep')
+        entry = tk.Entry(window.TKroot, textvariable=original)
+        prepare_text_widget(entry)
+        entry.insert('end', '-edit')
+        assert original.get() == 'keep-edit'
+        entry.destroy()
+        del entry
+        gc.collect()
+        assert original.get() == 'keep-edit'
+        original.set('still-owned')
+        assert original.get() == 'still-owned'
+    finally:
+        window.close()
