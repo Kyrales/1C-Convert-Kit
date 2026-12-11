@@ -196,9 +196,9 @@ def test_cfe_export_uses_one_selected_infobase(tmp_path, monkeypatch, tool, serv
         commands.append(cmd)
         if '/DumpConfigToFiles' in cmd:
             output = Path(cmd[cmd.index('/DumpConfigToFiles') + 1])
-            (output / 'Configuration.xml').write_text('<Configuration/>')
+            (output / 'Configuration.xml').write_text('<MetaDataObject><Configuration><Properties><Name>Test</Name><ConfigurationExtensionPurpose>AddOn</ConfigurationExtensionPurpose></Properties></Configuration></MetaDataObject>')
         elif 'export' in cmd:
-            (Path(cmd[-1]) / 'Configuration.xml').write_text('<Configuration/>')
+            (Path(cmd[-1]) / 'Configuration.xml').write_text('<MetaDataObject><Configuration><Properties><Name>Test</Name><ConfigurationExtensionPurpose>AddOn</ConfigurationExtensionPurpose></Properties></Configuration></MetaDataObject>')
         return SimpleNamespace(returncode=0, stderr='', stdout='')
     monkeypatch.setattr(sys.modules[V8ToolWrapper.__module__], 'run_tool', run)
     def importer(**kwargs):
@@ -242,3 +242,17 @@ def test_ibcmd_load_error_has_no_designer_fallback(tmp_path, monkeypatch):
         wrapper.import_config_from_cf(tmp_path, tmp_path / 'test.cfe', extension_name='Test', use_server=True, allow_fallback=False)
     assert len(commands) == 1
     assert 'DESIGNER' not in commands[0]
+
+
+
+def test_tool_output_and_designer_log_hide_credentials(capsys):
+    from src.converters.base.tools import IbcmdToolWrapper
+    from src.converters.base.converter import Logger
+    logger = Logger(debug=True)
+    IbcmdToolWrapper({'V8_IB_PWD': 'private_ib_password', 'V8_DB_SRV_PWD': 'private_db_password'}, logger)
+    logger.error('tool stderr: private_ib_password')
+    logger.warning('Designer log: private_db_password')
+    logger.debug_msg('stdout: private_ib_password private_db_password')
+    output = capsys.readouterr().out
+    assert 'private_ib_password' not in output and 'private_db_password' not in output
+    assert '***' in output

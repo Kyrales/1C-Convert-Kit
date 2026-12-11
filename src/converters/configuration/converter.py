@@ -597,13 +597,7 @@ class ConfigurationConverter(BaseConverter):
         )
         if result != 0 or not (project / '.project').is_file() or not (project / 'src').is_dir():
             raise ToolExecutionError(f"Проект EDT текущего запуска не создан: {output}", temp_dir=self.temp_dir)
-        for entry in project.rglob('*'):
-            target = output / entry.relative_to(project)
-            self._validate_export_path(target)
-            if target.exists() and target.is_dir() != entry.is_dir():
-                raise ValidationError(f"Путь назначения занят объектом другого типа: {target}")
-        self._maybe_clean_dir(output, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
-        shutil.copytree(project, output, dirs_exist_ok=True)
+        self._publish_directory(project, output, 'V8_CONF_CLEAN_DST')
         self.log_success(f"Конфигурация выгружена в EDT: {output}")
         return 0
 

@@ -66,6 +66,7 @@ class Logger:
     def __init__(self, silent: bool = False, debug: bool = False):
         self.silent = silent
         self.debug = debug
+        self.secrets = set()
         Colors.enable_windows_colors()
     
     def _get_timestamp(self) -> str:
@@ -92,6 +93,8 @@ class Logger:
         
         # Удаляем BOM (\ufeff) и другие проблемные Unicode символы
         clean_message = message.replace('\ufeff', '').replace('\ufffe', '')
+        for secret in sorted(self.secrets, key=len, reverse=True):
+            clean_message = clean_message.replace(secret, '***')
         
         # Пытаемся вывести в консоль с обработкой ошибок кодировки
         try:
@@ -130,8 +133,7 @@ class Logger:
     def debug_msg(self, message: str):
         """Выводит отладочное сообщение."""
         if not self.silent and self.debug:
-            timestamp = self._get_timestamp()
-            print(f"{Colors.CYAN}{timestamp}{Colors.RESET} {Colors.CYAN}[ОТЛАДКА]{Colors.RESET} {message}")
+            self._safe_print("[ОТЛАДКА]", message, Colors.CYAN)
 
 
 class SourceType(Enum):
@@ -755,6 +757,105 @@ class BaseConverter(ABC):
         for parent in reversed(absolute_path.parents):
             self._validate_export_entry(parent)
         self._validate_export_entry(absolute_path)
+
+    def _merge_directory_in_place(self, generated: Path, output: Path) -> None:
+        """Обновляет файлы без переименования рабочего каталога, с откатом записей."""
+        check_conversion_cancelled()
+        journal = []
+        created_dirs = []
+        try:
+            for source in sorted(generated.rglob('*')):
+                check_conversion_cancelled()
+                target = output / source.relative_to(generated)
+                self._validate_export_path(target)
+                if source.is_dir():
+                    if not target.exists():
+                        target.mkdir()
+                        created_dirs.append(target)
+                    elif not target.is_dir():
+                        raise ValidationError(f"Ожидается каталог: {target}")
+                    continue
+                if target.exists() and not target.is_file():
+                    raise ValidationError(f"Ожидается файл: {target}")
+                fd, name = tempfile.mkstemp(prefix='.convert-file-', dir=target.parent)
+                os.close(fd)
+                staged = Path(name)
+                backup = None
+                try:
+                    shutil.copy2(source, staged)
+                    if target.exists():
+                        fd, name = tempfile.mkstemp(prefix='.convert-backup-', dir=target.parent)
+                        os.close(fd)
+                        backup = Path(name)
+                        target.replace(backup)
+                    journal.append((target, backup))
+                    staged.replace(target)
+                finally:
+                    staged.unlink(missing_ok=True)
+        except BaseException:
+            for target, backup in reversed(journal):
+                if backup is not None:
+                    backup.replace(target)
+                else:
+                    target.unlink(missing_ok=True)
+            for directory in reversed(created_dirs):
+                directory.rmdir()
+            raise
+        else:
+            for _, backup in journal:
+                if backup is not None:
+                    try:
+                        backup.unlink()
+                    except OSError as error:
+                        self.log_warning(f"Результат опубликован, резервный файл сохранён: {backup}. {error}")
+
+    def _publish_directory(self, generated: Path, output: Path, cleanup_flag: str = '') -> None:
+        """Подготавливает замену на томе назначения и восстанавливает старый результат при отказе."""
+        output = output.absolute()
+        self._validate_export_path(output)
+        clean = bool(cleanup_flag and self.env_vars.get(cleanup_flag, '0') == '1')
+        if cleanup_flag:
+            self._check_cleanup(output, cleanup_flag, Path.cwd())
+        if output.exists():
+            if not output.is_dir():
+                raise ValidationError(f"Ожидается каталог назначения: {output}")
+            self._validate_export_tree(output)
+        self._validate_export_tree(generated)
+        cwd = Path.cwd().resolve()
+        if not clean or output.resolve() == cwd or output.resolve() in cwd.parents:
+            output.mkdir(parents=True, exist_ok=True)
+            self._merge_directory_in_place(generated, output)
+            return
+        output.parent.mkdir(parents=True, exist_ok=True)
+        workspace = Path(tempfile.mkdtemp(prefix='.convert-publish-', dir=output.parent))
+        candidate = workspace / 'candidate'
+        backup = workspace / 'previous'
+        published = False
+        try:
+            if output.exists() and not clean:
+                shutil.copytree(output, candidate)
+                shutil.copytree(generated, candidate, dirs_exist_ok=True)
+            else:
+                shutil.copytree(generated, candidate)
+            check_conversion_cancelled()
+            self._validate_export_path(output)
+            if cleanup_flag:
+                self._check_cleanup(output, cleanup_flag, Path.cwd())
+            if output.exists():
+                output.rename(backup)
+            try:
+                candidate.rename(output)
+                published = True
+            except BaseException:
+                if backup.exists():
+                    backup.rename(output)
+                raise
+        finally:
+            # Если восстановление не удалось, сохраняем резервную копию для диагностики.
+            if backup.exists() and not published:
+                self.log_error(f"Предыдущий результат сохранён: {backup}")
+            else:
+                shutil.rmtree(workspace, ignore_errors=True)
 
     def _maybe_clean_dir(
         self, path: Path, env_key: str, flag_name: str, *, strict: bool = False,

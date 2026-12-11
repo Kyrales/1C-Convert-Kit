@@ -156,6 +156,9 @@ class ToolWrapper(ABC):
     def __init__(self, env_vars: Dict[str, str], logger: Logger):
         self.env_vars = env_vars
         self.logger = logger
+        if isinstance(logger, Logger):
+            logger.secrets.update(value for key, value in env_vars.items()
+                                  if value and ('PWD' in key.upper() or 'PASSWORD' in key.upper()))
         self.tool_path = None
     
     def _log_command(self, cmd: List[str]):
@@ -751,6 +754,8 @@ class V8ToolWrapper(ToolWrapper):
                         tool_output=error_msg
                     )
             
+            if result.returncode != 0:
+                raise ToolExecutionError("Ошибка Designer", tool_output=result.stderr or result.stdout)
             return result.returncode
             
         except subprocess.SubprocessError as e:
@@ -819,6 +824,8 @@ class V8ToolWrapper(ToolWrapper):
                         tool_output=error_msg
                     )
             
+            if result.returncode != 0:
+                raise ToolExecutionError("Ошибка Designer", tool_output=result.stderr or result.stdout)
             return result.returncode
             
         except subprocess.SubprocessError as e:

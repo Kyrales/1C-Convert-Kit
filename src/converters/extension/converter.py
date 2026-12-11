@@ -86,6 +86,8 @@ class ExtensionConverter(BaseConverter):
 
     def cleanup_paths(self):
         paths = super().cleanup_paths()
+        if self.convert_tool == 'ibcmd' and self.env_vars.get('IBCMD_DATA'):
+            paths += (Path(self.env_vars['IBCMD_DATA']),)
         if self.base_ib:
             server, _, base_path = parse_ib_reference(self.base_ib)
             if not server:
@@ -681,11 +683,14 @@ class ExtensionConverter(BaseConverter):
             raise ValidationError("V8_CONVERT_TOOL должен быть designer или ibcmd")
         assert self.temp_dir is not None
         self.validate_cleanup()
+        self._validate_export_path(Path(self.dst_path))
         if not self.ext_name:
             self.ext_name = Path(self.src_path).stem.split('.', 1)[-1]
         ibcmd = self.ibcmd_tool
         is_server, server, base = parse_ib_reference(self.base_ib)
         if self.convert_tool == 'ibcmd' and is_server:
+            if not server or not base:
+                raise ValidationError("V8_BASE_IB должна содержать сервер и имя ИБ")
             bound = parse_ib_reference(self.env_vars.get('V8_BASE_IB_DB_REF', ''))
             if bound != (is_server, server, base):
                 raise ValidationError("V8_BASE_IB_DB_REF не совпадает с выбранной V8_BASE_IB")
@@ -694,6 +699,7 @@ class ExtensionConverter(BaseConverter):
             if not db_server or not db_name:
                 raise ValidationError("Для серверной V8_BASE_IB задайте V8_BASE_IB_DB_SERVER и V8_BASE_IB_DB_NAME")
             ibcmd = IbcmdToolWrapper({**self.env_vars, 'V8_IB_SERVER': db_server, 'V8_IB_NAME': db_name}, self.logger)
+            ibcmd.work_dir = self.temp_dir
         if script == 'ext2edt' and not self.edt_tool.is_available():
             raise ToolNotFoundError("EDT CLI не найден")
         connection = self._prepare_base_ib()
@@ -720,6 +726,14 @@ class ExtensionConverter(BaseConverter):
             result = self.v8_tool.dump_config_to_files(connection, xml, work / 'dump.log', extension_name=self.ext_name)
         if result != 0 or not (xml / 'Configuration.xml').is_file():
             raise ToolExecutionError("XML расширения не создан", temp_dir=self.temp_dir)
+        metadata = ET.parse(xml / 'Configuration.xml').getroot()
+        configurations = [node for node in metadata if node.tag.rsplit('}', 1)[-1] == 'Configuration']
+        if len(configurations) != 1:
+            raise ToolExecutionError("XML не содержит метаданные расширения", temp_dir=self.temp_dir)
+        properties = next((node for node in configurations[0] if node.tag.rsplit('}', 1)[-1] == 'Properties'), None)
+        fields = {node.tag.rsplit('}', 1)[-1]: node.text for node in properties} if properties is not None else {}
+        if fields.get('Name') != self.ext_name or not fields.get('ConfigurationExtensionPurpose'):
+            raise ToolExecutionError("Выгружено другое расширение или основная конфигурация", temp_dir=self.temp_dir)
         generated = xml
         if script == 'ext2edt':
             generated = work / 'project'
@@ -728,10 +742,5 @@ class ExtensionConverter(BaseConverter):
             )
             if result != 0 or not (generated / '.project').is_file() or not (generated / 'src').is_dir():
                 raise ToolExecutionError("EDT-проект расширения не создан", temp_dir=self.temp_dir)
-        output = Path(self.dst_path)
-        self._validate_export_path(output)
-        for entry in generated.rglob('*'):
-            self._validate_export_path(output / entry.relative_to(generated))
-        self._maybe_clean_dir(output, 'V8_EXT_CLEAN_DST', 'V8_EXT_CLEAN_DST', strict=True)
-        shutil.copytree(generated, output, dirs_exist_ok=True)
+        self._publish_directory(generated, Path(self.dst_path), 'V8_EXT_CLEAN_DST')
         return 0

@@ -146,6 +146,9 @@ class DataProcessorConverter(BaseConverter):
                 )
                 if result != 0 or not target.is_file():
                     raise ToolExecutionError(f"XML не создан: {target}", temp_dir=self.temp_dir)
+                descriptors = self._find_processor_files(target)
+                if len(descriptors) != 1 or descriptors[0][1] != binary.suffix.lower():
+                    raise ToolExecutionError(f"Неверный тип выгрузки внешнего объекта: {binary}", temp_dir=self.temp_dir)
         else:
             selected = self._find_processor_files(source)
             if not selected:
@@ -171,11 +174,7 @@ class DataProcessorConverter(BaseConverter):
                 group = 'ExternalReports' if extension == '.erf' else 'ExternalDataProcessors'
                 if not list((generated / 'src' / group).rglob(f'{name}.mdo')):
                     raise ToolExecutionError(f"Исходники EDT не созданы для {name}", temp_dir=self.temp_dir)
-        output = Path(self.dst_path)
-        self._validate_export_path(output)
-        for entry in generated.rglob('*'):
-            self._validate_export_path(output / entry.relative_to(generated))
-        shutil.copytree(generated, output, dirs_exist_ok=True)
+        self._publish_directory(generated, Path(self.dst_path))
         return 0
 
     def _prepare_base_ib(self) -> str:
@@ -230,6 +229,8 @@ class DataProcessorConverter(BaseConverter):
             try:
                 root = ET.parse(xml_file).getroot()
             except ET.ParseError as error:
+                if not xml_path.is_file():
+                    continue
                 raise ValidationError(f"Некорректный XML: {xml_file}") from error
             objects = [node for node in root if node.tag.rsplit('}', 1)[-1] in ('ExternalDataProcessor', 'ExternalReport')]
             if not objects:
