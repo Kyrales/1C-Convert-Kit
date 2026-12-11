@@ -557,6 +557,9 @@ def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
 
         selected_dir = project_path if project_path.is_dir() else project_path.parent
         if selected_dir.resolve() == projects_dir.resolve():
+            if not project_path.is_dir() and not (project_path.is_file() and os.path.normcase(project_path.name).endswith('.env')):
+                logger.warning(f"Ожидается базовый .env: {project_path}")
+                return 1
             project_env_files = [str(path) for path in base_files]
             all_env_files.clear()
         else:

@@ -6,7 +6,7 @@
 
 Для конвертации других форматов в EDT используйте соответствующие конвертеры:
 - conf2edt - для конфигураций (CF, XML, IB)
-- ext2edt - для расширений (CFE, XML, IB)
+- ext2edt - для расширений (CFE)
 - dp2edt - для обработок и отчетов (EPF, ERF, XML)
 """
 
@@ -110,7 +110,7 @@ class ValidationConverter(BaseConverter):
                 f"Обнаружен тип источника: {source_type.value}\n" +
                 f"Для конвертации других форматов в EDT используйте:\n" +
                 f"  - conf2edt - для конфигураций (CF, XML, IB)\n" +
-                f"  - ext2edt - для расширений (CFE, XML, IB)\n" +
+                f"  - ext2edt - для расширений (CFE)\n" +
                 f"  - dp2edt - для обработок и отчетов (EPF, ERF, XML)"
             )
         
@@ -319,7 +319,7 @@ class ValidationConverter(BaseConverter):
             
             # 7. Обрабатываем результат
             if result.returncode == 0:
-                if not current_report.is_file():
+                if current_report.is_symlink() or not current_report.is_file():
                     raise ValidationError(f"Отчёт текущего запуска не создан: {report_path}")
                 current_report.replace(report_path)
                 self.log_success("Валидация завершена успешно")

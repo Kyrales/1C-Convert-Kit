@@ -20,6 +20,7 @@ from src.gui.main_window import CyberpunkGUI
 from src.gui.sg_import import sg
 original = CyberpunkGUI.handle_events
 def handle(self):
+    assert Path.cwd() == Path(os.environ['GUI_TEST_ROOT'])
     def close():
         if self.window.TKroot.winfo_viewable():
             Path(os.environ['GUI_TEST_MARKER']).write_text('visible')
@@ -29,7 +30,7 @@ def handle(self):
 CyberpunkGUI.handle_events = handle
 ''', encoding='utf-8')
     environment = {**os.environ, 'PYTHONPATH': os.pathsep.join([str(hook), str(root)]),
-                   'GUI_TEST_MARKER': str(marker)}
+                   'GUI_TEST_MARKER': str(marker), 'GUI_TEST_ROOT': str(root)}
     result = subprocess.run([str(root / 'run_gui.sh')], cwd=tmp_path if external_cwd else root,
                             env=environment, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -8,14 +8,9 @@ def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
     if not s:
         return False, "", ""
     sl = s.lower()
-    if os.name != 'nt' and sl.startswith(('/s', '/f')):
-        raw = Path(s)
-        # A Git branch can supply several currently missing path components.
-        has_directory = not s.startswith(('/S', '/F')) and any(
-            parent != Path('/') and parent.is_dir() for parent in raw.parents
-        )
-        if raw.exists() or has_directory:
-            return False, "", s
+    if os.name != 'nt' and s.startswith(('/s', '/f')):
+        # POSIX-пути с маленькой буквой не являются флагами /S и /F.
+        return False, "", s
     if re.match(r'(?i)^(?:srvr|ref)\s*=', s):
         fields = {
             key.lower(): (quoted or plain).strip('\\/ ')
