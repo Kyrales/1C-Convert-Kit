@@ -10,6 +10,7 @@
 from pathlib import Path
 from typing import Dict, Optional, Callable
 
+from core.conversion_lock import run_tool
 from ..base.converter import (
     BaseConverter,
     SourceType,
@@ -76,6 +77,20 @@ class ExtensionConverter(BaseConverter):
     
     
     
+    def cleanup_flag(self, source_type: SourceType) -> str:
+        script = self.env_vars.get('ScriptName', '').lower()
+        return 'V8_EXT_CLEAN_DST' if source_type == SourceType.CFE_FILE and script in ('ext2xml', 'ext2edt') else ''
+
+    def cleanup_paths(self):
+        paths = super().cleanup_paths()
+        if self.base_ib:
+            server, _, base_path = parse_ib_reference(self.base_ib)
+            if not server:
+                paths += (Path(base_path or self.base_ib),)
+        elif self.base_config:
+            paths += (Path(self.base_config),)
+        return paths
+
     def _validate_specific(self) -> None:
         """
         Специфичная валидация для конвертера расширений.
@@ -487,18 +502,14 @@ class ExtensionConverter(BaseConverter):
                 # Используем ibcmd для выгрузки
                 self.log_info("Использование ibcmd для выгрузки расширения...")
                 
-                # Для ibcmd нужен путь к директории ИБ
-                if ib_connection.startswith('/F'):
-                    db_path = Path(ib_connection[2:])
-                else:
-                    db_path = Path(ib_connection)
-                
+                is_server, _, base = parse_ib_reference(ib_connection)
                 result = self.ibcmd_tool.save_config(
-                    db_path=db_path,
+                    db_path=Path('.') if is_server else Path(base or ib_connection),
                     output_file=output_file,
-                    extension_name=self.ext_name
+                    extension_name=self.ext_name,
+                    server_reference=ib_connection if is_server else None,
                 )
-                
+
                 if result != 0:
                     raise ToolExecutionError(
                         "Ошибка при выгрузке расширения через ibcmd",
@@ -591,7 +602,8 @@ class ExtensionConverter(BaseConverter):
                 result = self.ibcmd_tool.save_config(
                     db_path=db_path,
                     output_file=output_file,
-                    extension_name=self.ext_name
+                    extension_name=self.ext_name,
+                    server_reference=self.src_path if is_server else None,
                 )
                 
                 if result != 0:
@@ -693,14 +705,6 @@ class ExtensionConverter(BaseConverter):
         
         output_dir = Path(self.dst_path)
         self._validate_export_path(output_dir)
-        protected_paths = (Path(self.src_path), self.temp_dir)
-        if self.base_ib:
-            is_server, _, base_path = parse_ib_reference(self.base_ib)
-            if not is_server:
-                protected_paths += (Path(base_path or self.base_ib),)
-        elif self.base_config:
-            protected_paths += (Path(self.base_config),)
-        self._validate_output_cleanup(output_dir, 'V8_EXT_CLEAN_DST', protected_paths)
 
         try:
             # Этап 1: Подготовка базовой ИБ
@@ -732,7 +736,7 @@ class ExtensionConverter(BaseConverter):
             ]
             
             import subprocess
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -771,7 +775,7 @@ class ExtensionConverter(BaseConverter):
                     '-Extension', self.ext_name
                 ]
                 
-                result = subprocess.run(
+                result = run_tool(
                     cmd,
                     capture_output=True,
                     text=True,
@@ -815,7 +819,7 @@ class ExtensionConverter(BaseConverter):
                     '-Extension', self.ext_name
                 ]
                 
-                result = subprocess.run(
+                result = run_tool(
                     cmd,
                     capture_output=True,
                     text=True,

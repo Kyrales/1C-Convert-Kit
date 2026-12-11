@@ -141,3 +141,109 @@ def test_conf2edt_from_cf_uses_ibcmd_for_intermediate_steps(tmp_path):
     assert calls[1][0] == "export_xml"
     assert calls[2][0] == "import_edt"
     assert calls[2][2] == dst_project
+
+def test_clean_destination_rejects_source_or_workdir_overlap(tmp_path):
+    source = tmp_path / 'output' / 'source'
+    source.mkdir(parents=True)
+    metadata = source / 'Configuration.xml'
+    metadata.write_text('<Configuration/>', encoding='utf-8')
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2xml', 'V8_SRC_PATH': str(source),
+        'V8_DST_PATH': str(source.parent), 'V8_CONF_CLEAN_DST': '1',
+        'V8_TEMP': str(tmp_path / 'temp'),
+    }, silent=True)
+
+    assert converter.convert() == 1
+    assert metadata.read_text(encoding='utf-8') == '<Configuration/>'
+
+def test_ibcmd_export_uses_selected_file_database(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from src.converters.base.tools import IbcmdToolWrapper
+
+    converter = ConfigurationConverter({
+        'V8_IB_SERVER': 'other-server', 'V8_IB_NAME': 'other-db',
+    }, silent=True)
+    wrapper = IbcmdToolWrapper(converter.env_vars, converter.logger)
+    wrapper.tool_path = tmp_path / 'ibcmd.exe'
+    wrapper.tool_path.touch()
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('src.converters.base.tools.subprocess.run', run)
+    db = tmp_path / 'file-db'
+    assert wrapper.export_config_to_files(db, tmp_path / 'xml') == 0
+    assert f'--db-path={db}' in commands[0]
+    assert not any(arg.startswith('--db-server=') for arg in commands[0])
+
+def test_conf2xml_preserves_file_connection_and_rejects_working_directory(tmp_path, monkeypatch):
+    from src.converters.base.converter import SourceType
+
+    project = tmp_path / 'project'
+    project.mkdir()
+    marker = project / 'keep'
+    marker.touch()
+    db = tmp_path / 'database'
+    db.mkdir()
+    monkeypatch.chdir(project)
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2xml', 'V8_SRC_PATH': f'File="{db}";',
+        'V8_DST_PATH': '.', 'V8_CONF_CLEAN_DST': '1',
+        'V8_TEMP': str(tmp_path / 'temp'),
+    }, silent=True)
+
+    assert converter.detect_source_type() == SourceType.FILE_IB
+    assert converter.convert() == 1
+    assert marker.exists()
+    assert not (tmp_path / 'temp').exists()
+
+
+def test_ibcmd_server_save_preserves_selected_reference_and_db_override(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from src.converters.base.tools import IbcmdToolWrapper
+
+    converter = ConfigurationConverter({'V8_IB_SERVER': 'sql-host'}, silent=True)
+    wrapper = IbcmdToolWrapper(converter.env_vars, converter.logger)
+    wrapper.tool_path = tmp_path / 'ibcmd.exe'
+    wrapper.tool_path.touch()
+    output = tmp_path / 'module.cfe'
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        output.touch()
+        return CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('src.converters.base.tools.subprocess.run', run)
+    assert wrapper.save_config(Path('.'), output, 'Module', server_reference='Srvr=cluster;Ref=target;') == 0
+    assert '--db-server=sql-host' in commands[0]
+    assert '--db-name=target' in commands[0]
+    assert commands[0][-2:] == ['--extension', 'Module']
+    assert not any(arg.startswith('--db-path=') for arg in commands[0])
+
+def test_incomplete_ibcmd_source_does_not_clear_destination(tmp_path):
+    output = tmp_path / 'output'
+    output.mkdir()
+    existing = output / 'keep.txt'
+    existing.touch()
+    for source in ('/Scluster', 'Srvr="cluster";Ref="";'):
+        converter = ConfigurationConverter({
+            'ScriptName': 'conf2xml', 'V8_SRC_PATH': source,
+            'V8_DST_PATH': str(output), 'V8_CONF_CLEAN_DST': '1',
+            'V8_CONVERT_TOOL': 'ibcmd', 'V8_TEMP': str(tmp_path / 'temp'),
+        }, silent=True)
+        assert converter.convert() == 1
+        assert existing.is_file()
+
+
+def test_explicit_file_reference_keeps_unc_and_posix_root():
+    from src.converters.base.ib_utils import parse_ib_reference
+
+    unc = chr(92) * 2 + 'server' + chr(92) + 'share'
+    assert parse_ib_reference('/F' + unc) == (False, '', unc)
+    assert parse_ib_reference('/F/tmp/file-db') == (False, '', '/tmp/file-db')
+    raw = r'C:\exports\project;Ref=backup'
+    assert parse_ib_reference(raw) == (False, '', raw)
+    assert parse_ib_reference(f'File="{raw}";') == (False, '', raw)

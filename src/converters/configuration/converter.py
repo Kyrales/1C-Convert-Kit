@@ -8,6 +8,7 @@
 """
 
 import shutil
+from core.conversion_lock import check_conversion_cancelled
 from pathlib import Path
 from typing import Dict, Optional, Callable, Union
 
@@ -80,6 +81,27 @@ class ConfigurationConverter(BaseConverter):
             return
         super().report_progress(stage, percent)
     
+    def cleanup_flag(self, source_type: SourceType) -> str:
+        script = self.env_vars.get('ScriptName', '').lower()
+        if script == 'conf2xml' and source_type in (
+            SourceType.CF_FILE, SourceType.EDT, SourceType.XML, SourceType.FILE_IB, SourceType.SERVER_IB,
+        ):
+            return 'V8_CONF_CLEAN_DST'
+        if script == 'conf2edt' and source_type == SourceType.CF_FILE:
+            return 'V8_CONF_CLEAN_DST'
+        if script == 'conf2xml' and source_type == SourceType.UNKNOWN and self.env_vars.get('GIT_BRANCH_SRC', '').strip():
+            return 'V8_CONF_CLEAN_DST'
+        return ''
+
+    def cleanup_paths(self):
+        paths = super().cleanup_paths()
+        if (
+            self.convert_tool == 'ibcmd' and self.env_vars.get('IBCMD_DATA')
+            and self.detect_source_type() not in (SourceType.EDT, SourceType.XML)
+        ):
+            paths += (Path(self.env_vars['IBCMD_DATA']),)
+        return paths
+
     def _validate_specific(self) -> None:
         """
         Специфичная валидация для конвертера конфигураций.
@@ -198,6 +220,11 @@ class ConfigurationConverter(BaseConverter):
         """
         # Определяем тип источника
         source_type = self.detect_source_type()
+        if (
+            source_type == SourceType.SERVER_IB and self.convert_tool == 'ibcmd'
+            and self.env_vars.get('ScriptName', '').lower() in ('conf2xml', 'conf2edt', 'conf2cf')
+        ):
+            self.ibcmd_tool.server_database(self.src_path)
         self.log_info(f"Тип источника: {source_type.value}")
         
         # Маршрутизация по типу источника
@@ -384,7 +411,7 @@ class ConfigurationConverter(BaseConverter):
                 edt_workspace = self.temp_dir / 'edt_ws'
                 _ = edt_workspace.mkdir(exist_ok=True)
                 dst_dir = Path(self.dst_path)
-                self._maybe_clean_dir(dst_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
+                self._maybe_clean_dir(dst_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 _ = dst_dir.mkdir(parents=True, exist_ok=True)
                 self.start_stage("Экспорт EDT проекта в XML")
                 self.report_progress("Экспорт EDT -> XML", 10)
@@ -696,8 +723,9 @@ class ConfigurationConverter(BaseConverter):
                     self.report_progress("Конвертация завершена", 100)
                     return 0
                 self._ensure_dir(dst_dir)
-                self._maybe_clean_dir(dst_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
+                self._maybe_clean_dir(dst_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 for item in src_dir.iterdir():
+                    check_conversion_cancelled()
                     target = dst_dir / item.name
                     if item.is_dir():
                         if target.exists():
@@ -806,7 +834,7 @@ class ConfigurationConverter(BaseConverter):
         
         # Проверяем что temp_dir создана
         assert self.temp_dir is not None, "temp_dir должна быть создана перед конвертацией"
-        if self.convert_tool == 'ibcmd' and self.src_path.startswith('/S'):
+        if script_name == 'ib2dt' and self.convert_tool == 'ibcmd' and self.src_path.startswith('/S'):
             self._set_server_ib_env(self.src_path)
         
         try:
@@ -837,18 +865,15 @@ class ConfigurationConverter(BaseConverter):
                 ib_dir = self._get_file_ib_path_from_value(self.src_path)
                 output_dir = Path(self.dst_path)
                 self._ensure_dir(output_dir)
-                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
+                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 dump_log_file = self.temp_dir / 'dump_xml.log'
                 if self.convert_tool == 'ibcmd':
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 30)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
                     result = self.ibcmd_tool.export_config_to_files(
-                        db_path=db_path,
-                        output_dir=output_dir
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_dir=output_dir,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(
@@ -890,13 +915,10 @@ class ConfigurationConverter(BaseConverter):
                 if self.convert_tool == 'ibcmd':
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 40)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
                     result = self.ibcmd_tool.export_config_to_files(
-                        db_path=db_path,
-                        output_dir=temp_xml
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_dir=temp_xml,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(
@@ -939,13 +961,11 @@ class ConfigurationConverter(BaseConverter):
                 else:
                     self.log_info("Использование ibcmd для выгрузки конфигурации")
                     self.report_progress("Выгрузка конфигурации", 30)
-                    if self.src_path.startswith('/F'):
-                        db_path = Path(self.src_path[2:])
-                    else:
-                        db_path = Path(self.src_path)
+                    ib_dir = self._get_file_ib_path_from_value(self.src_path)
                     result = self.ibcmd_tool.save_config(
-                        db_path=db_path,
-                        output_file=output_file
+                        db_path=ib_dir if ib_dir is not None else Path('.'),
+                        output_file=output_file,
+                        server_reference=self.src_path if ib_dir is None else None,
                     )
                     if result != 0:
                         raise ToolExecutionError(
@@ -1025,14 +1045,6 @@ class ConfigurationConverter(BaseConverter):
         if target_format == "XML":
             output_dir = Path(self.dst_path)
             self._validate_export_path(output_dir)
-            protected_paths = (Path(self.src_path), self.temp_dir)
-            if use_ibcmd_for_intermediate_steps:
-                ibcmd_data = self.ibcmd_tool.config_data_directory()
-                if ibcmd_data:
-                    protected_paths += (Path(ibcmd_data),)
-            self._validate_output_cleanup(
-                output_dir, 'V8_CONF_CLEAN_DST', protected_paths,
-            )
 
         try:
             # Прямая загрузка CF в целевую ИБ
@@ -1211,7 +1223,7 @@ class ConfigurationConverter(BaseConverter):
                 self.report_progress("Выгрузка в EDT", 70)
                 
                 output_dir = Path(self.dst_path)
-                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
+                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 output_dir.mkdir(parents=True, exist_ok=True)
                 
                 # Сначала выгружаем в XML

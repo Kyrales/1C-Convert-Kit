@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import shutil
+import os
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +18,8 @@ if TYPE_CHECKING:
     from .project_scanner import GroupDict, ProjectDict, TreeIndex, TreeItem
 
 from .sg_import import sg
-from ..core.convert import load_env_file
+from ..core.convert import load_env_file, merge_env_files, project_env_file, validate_project_cleanup
+from converters.base.converter import ValidationError
 from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DIR, SCRIPT_DIR, VERSION
 from .conversion_runner import ConversionRunner
 from .project_editor import ProjectEditorDialog
@@ -51,6 +54,7 @@ class CyberpunkGUI:
             resizable=True,
             background_color=COLORS["bg"],
             return_keyboard_events=True,
+            enable_close_attempted_event=True,
             icon=str(icon_path) if icon_path.exists() else None,
         )
         install_text_shortcuts(self.window)
@@ -452,10 +456,20 @@ class CyberpunkGUI:
             return item["path"]
 
     def handle_events(self) -> None:
+        closing = False
         while True:
-            event, values = self.window.read()  # type: ignore[attr-defined, misc, union-attr]
+            event, values = self.window.read(timeout=100 if closing else None)  # type: ignore[attr-defined, misc, union-attr]
             if event == sg.WIN_CLOSED:  # type: ignore[attr-defined]
                 break
+            if event == sg.WINDOW_CLOSE_ATTEMPTED_EVENT:  # type: ignore[attr-defined]
+                closing = True
+                if self.runner:
+                    self.runner.stop()
+            if closing:
+                if self.conversion_thread is None or not self.conversion_thread.is_alive():
+                    break
+                if event not in ("-LOG-", "-UPDATE_STATUS-", "-CONVERSION_DONE-"):
+                    continue
             if event == "F5:116":
                 self._execute_conversion()
             elif event == "-DEBUG-":
@@ -593,6 +607,15 @@ class CyberpunkGUI:
             )
 
         if new_path:
+            try:
+                env_file = project_env_file(Path(project["path"]))
+                params = load_env_file(str(env_file), silent=True)
+                if params is None:
+                    raise ValueError(f"Не удалось прочитать {env_file}")
+                self._validate_project_cleanup({**params, "V8_DST_PATH": new_path})
+            except Exception as error:
+                sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
+                return
             project["custom_dst_path"] = new_path
             tree_item = self.project_tree.get(project["relative_path"])
             if tree_item is not None and tree_item["item_type"] == ITEM_TYPE_PROJECT:
@@ -601,6 +624,10 @@ class CyberpunkGUI:
             _ = self.log_output.print(f'ℹ Путь выгрузки изменен для проекта "{project["name"]}"\n', text_color=COLORS["primary"], end="")  # type: ignore[attr-defined, union-attr]
 
     def _execute_conversion(self) -> None:
+        thread = getattr(self, "conversion_thread", None)
+        if thread is not None and thread.is_alive():
+            sg.popup("Уже выполняется конвертация", background_color=COLORS["bg"], text_color=COLORS["warning"])
+            return
         selected_items = self._get_selected_items()
         if not selected_items:
             _ = sg.popup("Выберите хотя бы один проект или группу", background_color=COLORS["bg"], text_color=COLORS["warning"])  # type: ignore[attr-defined]
@@ -624,7 +651,7 @@ class CyberpunkGUI:
         _ = self.window["-PROGRESS_BAR-"].update(current_count=0)  # type: ignore[index, attr-defined]
         _ = self.window["-PROGRESS_TEXT-"].update(value="Запуск конвертации...")  # type: ignore[index, attr-defined]
 
-        self.runner = ConversionRunner(self.window)
+        self.runner = ConversionRunner(self.window, debug=self.debug_mode)
         self.conversion_thread = threading.Thread(target=self.runner.run_conversions, args=(selected_projects,), daemon=True)
         self.conversion_thread.start()
 
@@ -660,6 +687,7 @@ class CyberpunkGUI:
         project_root = target_dir or self._get_current_container()
         project_folder = project_root / project_name
         try:
+            self._validate_project_cleanup(params)
             project_folder.mkdir(parents=True, exist_ok=False)
             env_filename = f"{self._sanitize_filename(project_name)}_{script_name}.env"
             env_path = project_folder / env_filename
@@ -669,6 +697,9 @@ class CyberpunkGUI:
             self.update_table()
             _ = self.log_output.print(f"✓ {success_message}\n", text_color=COLORS["success"], end="")  # type: ignore[attr-defined, union-attr]
             return True
+        except ValidationError as error:
+            sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
+            return False
         except Exception as error:
             _ = sg.popup_error(f"Ошибка создания проекта: {error}", background_color=COLORS["bg"], text_color=COLORS["error"])  # type: ignore[attr-defined]
             return False
@@ -713,21 +744,22 @@ class CyberpunkGUI:
 
         try:
             original_folder = Path(project["path"])
+            old_env = project_env_file(original_folder)
+            params = result["params"]
+            if not isinstance(params, dict):
+                raise ValueError("Не удалось получить параметры проекта")
             new_name = str(result["name"])
             new_script = str(result["script"])
             new_folder = original_folder.parent / new_name
-            if original_folder != new_folder:
-                _ = original_folder.rename(new_folder)
-            for old_env in new_folder.glob("*.env"):
-                old_env.unlink()
-            params = result["params"]
-            if isinstance(params, dict) and all(isinstance(key, str) and isinstance(value, str) for key, value in params.items()):
-                env_filename = f"{self._sanitize_filename(new_name)}_{new_script}.env"
-                self._save_env_file(new_folder / env_filename, params)
+            env_filename = f"{self._sanitize_filename(new_name)}_{new_script}.env"
+            self._validate_project_cleanup(params)
+            self._replace_project_env(old_env, new_folder, env_filename, params)
             self.scan_projects()
             self._select_item_by_path(new_folder)
             self.update_table()
             _ = self.log_output.print(f'✓ Проект "{new_name}" успешно изменен\n', text_color=COLORS["success"], end="")  # type: ignore[attr-defined, union-attr]
+        except (ValueError, ValidationError) as error:
+            sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
         except Exception as error:
             _ = sg.popup_error(f"Ошибка изменения проекта: {error}", background_color=COLORS["bg"], text_color=COLORS["error"])  # type: ignore[attr-defined]
 
@@ -945,6 +977,44 @@ class CyberpunkGUI:
                 break
         _ = window.close()  # type: ignore[attr-defined]
         return result
+
+    def _validate_project_cleanup(self, params: dict[str, str]) -> None:
+        base_files = [path for path in PROJECTS_DIR.glob("*.env") if path.is_file()]
+        base = merge_env_files([str(base_files[0])], silent=True) if base_files else {}
+        validate_project_cleanup({**(base or {}), **params}, SCRIPT_DIR)
+
+    def _replace_project_env(
+        self, old_env: Path, folder: Path, filename: str, params: dict[str, str],
+    ) -> None:
+        original = old_env.parent
+        fd, name = tempfile.mkstemp(dir=original, suffix=".tmp")
+        os.close(fd)
+        staged = Path(name)
+        renamed = False
+        try:
+            self._save_env_file(staged, params)
+            if original != folder:
+                original.rename(folder)
+                renamed = True
+                staged = folder / staged.name
+            destination = folder / filename
+            previous = folder / old_env.name
+            if destination != previous and os.path.lexists(destination):
+                raise FileExistsError(destination)
+            staged.replace(destination)
+            if destination != previous:
+                try:
+                    previous.unlink()
+                except OSError:
+                    destination.unlink()
+                    raise
+        except Exception:
+            if renamed:
+                folder.rename(original)
+                staged = original / staged.name
+            raise
+        finally:
+            staged.unlink(missing_ok=True)
 
     def _save_env_file(self, env_path: Path, params: dict[str, str]) -> None:
         with open(env_path, "w", encoding="utf-8") as file:

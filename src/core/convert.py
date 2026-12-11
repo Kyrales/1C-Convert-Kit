@@ -21,6 +21,8 @@
 import os
 import sys
 import argparse
+import json
+import threading
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,7 +34,10 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 # Импортируем Logger из базового конвертера
-from converters.base.converter import Logger, SourceDetector, SourceType  # type: ignore
+from converters.base.converter import Logger, SourceDetector, SourceType, ValidationError  # type: ignore
+from core.conversion_lock import (
+    ConversionBusy, check_conversion_cancelled, conversion_lock, has_conversion_lock, run_tool,
+)
 from core.env_references import EnvReferenceError, resolve_env_references
 
 # Создаем глобальный экземпляр логгера для CLI
@@ -61,9 +66,9 @@ def source_git_branch(src_path: str, branch: str, dst_path: str):
         git_dir = parent
 
     def git(*args: str) -> str:
-        result = subprocess.run(
+        result = run_tool(
             ['git', '-C', str(git_dir), *args], capture_output=True,
-            text=True, encoding='utf-8', errors='replace',
+            text=True, encoding='utf-8', errors='replace', respect_cancel=False,
         )
         if result.returncode:
             details = result.stderr.strip() or result.stdout.strip()
@@ -110,16 +115,18 @@ def source_git_branch(src_path: str, branch: str, dst_path: str):
             destination_inside_repo = True
             if not destination_is_ignored():
                 raise RuntimeError(f'Путь назначения внутри Git-репозитория не игнорируется Git: {dst_path}')
-    if switched:
-        if remote_tracking:
-            git('switch', '--detach', switch_target)
-            logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
-        else:
-            git('switch', '--', switch_target)
-            logger.info(f'Git: переключено на ветку {branch} ({repo})')
-    else:
-        logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+    check_conversion_cancelled()
     try:
+        if switched:
+            if remote_tracking:
+                git('switch', '--detach', switch_target)
+                logger.info(f'Git: переключено на удалённую ветку {branch} в режиме detached HEAD ({repo})')
+            else:
+                git('switch', '--', switch_target)
+                logger.info(f'Git: переключено на ветку {branch} ({repo})')
+        else:
+            logger.info(f'Git: ветка {branch} уже активна, переключение не требуется ({repo})')
+        check_conversion_cancelled()
         if destination_inside_repo and not destination_is_ignored():
             raise RuntimeError(f'Путь назначения в целевой ветке не игнорируется Git: {dst_path}')
         if SourceDetector.detect(src_path) not in (SourceType.XML, SourceType.EDT):
@@ -266,7 +273,52 @@ def merge_env_files(env_files: List[str], silent: bool = False) -> Optional[Dict
     return merged_vars
 
 
-def run_conversion(env_files: List[str], output_path: Optional[str] = None, debug: bool = False) -> int:
+def project_env_file(project_dir: Path) -> Path:
+    files = sorted(
+        path for path in project_dir.iterdir()
+        if path.is_file() and os.path.normcase(path.name).endswith('.env')
+    )
+    if len(files) != 1:
+        names = ', '.join(path.name for path in files) or 'файлы отсутствуют'
+        raise ValueError(f'В проекте {project_dir} должен быть один .env: {names}')
+    return files[0]
+
+
+def validate_project_cleanup(env_vars: Dict[str, str], base_dir: Path) -> None:
+    from converters.base.ib_utils import parse_ib_reference
+    from converters.registry import ConverterRegistry
+
+    values = resolve_env_references(env_vars, os.environ)
+    if not values.get('V8_SRC_PATH') or not values.get('V8_DST_PATH'):
+        return
+    for key in ('V8_SRC_PATH', 'V8_DST_PATH', 'V8_TEMP', 'V8_BASE_IB', 'V8_BASE_CONFIG', 'IBCMD_DATA'):
+        value = values.get(key)
+        if not value:
+            continue
+        server, _, path = parse_ib_reference(value) if key in ('V8_SRC_PATH', 'V8_BASE_IB') else (False, '', value)
+        if not server:
+            values[key] = str(base_dir / path)
+    converter_class = ConverterRegistry().get_converter(values.get('ScriptName', ''))
+    if converter_class:
+        converter_class(values, silent=True).validate_cleanup(working_directory=base_dir)
+
+
+def run_conversion(
+    env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
+    *, project_dir: Optional[Path] = None,
+) -> int:
+    try:
+        with conversion_lock():
+            return _run_conversion(env_files, output_path, debug, project_dir=project_dir)
+    except (ConversionBusy, OSError) as error:
+        logger.warning(str(error))
+        return 1
+
+
+def _run_conversion(
+    env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
+    *, project_dir: Optional[Path] = None,
+) -> int:
     """
     Запускает конвертацию используя Python конвертеры
     
@@ -278,7 +330,15 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     Returns:
         int: код возврата (0 - успех, 1 - ошибка)
     """
+    if not has_conversion_lock():
+        raise RuntimeError('Для конвертации требуется блокировка запуска')
     # Получаем абсолютные пути к .env файлам
+    if project_dir is not None:
+        try:
+            project_env_file(project_dir)
+        except (OSError, ValueError) as error:
+            logger.warning(str(error))
+            return 1
     env_files_abs: List[str] = [os.path.abspath(f) for f in env_files]
     
     # Загружаем и объединяем переменные из всех .env файлов
@@ -336,8 +396,12 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
     
     # Создаем и запускаем конвертер
     try:
+        check_conversion_cancelled()
+        converter = converter_class(env_vars, silent=False, debug=debug)
+        validate_cleanup = getattr(converter, 'validate_cleanup', None)
+        if validate_cleanup:
+            validate_cleanup()
         with source_git_branch(src_path, env_vars.get('GIT_BRANCH_SRC', '').strip(), dst_path):
-            converter = converter_class(env_vars, silent=False, debug=debug)
             converter.validate()
             exit_code = converter.convert()
         
@@ -361,6 +425,9 @@ def run_conversion(env_files: List[str], output_path: Optional[str] = None, debu
         
         return exit_code
         
+    except ValidationError as error:
+        logger.warning(str(error))
+        return 1
     except Exception as e:
         logger.error(f"Ошибка при выполнении конвертации: {e}")
         import traceback
@@ -404,18 +471,26 @@ def main() -> None:
         help='Режим отладки (выводит выполняемые команды)'
     )
     
+    parser.add_argument('--batch', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.batch:
+        sys.exit(run_batch())
     
     # Извлекаем аргументы с явными типами
     project_path_arg: Optional[str] = getattr(args, 'project_path', None)
     output_arg: Optional[str] = getattr(args, 'output', None)
     debug_arg: bool = getattr(args, 'debug', False)
     
+    sys.exit(_run_project(project_path_arg, output_arg, debug_arg))
+
+
+def _run_project(project_path_arg, output_arg, debug_arg, *, in_batch=False):
     # Собираем все .env файлы
     all_env_files: List[str] = []
     script_dir = Path(__file__).parent.parent.parent  # Корень проекта
     projects_dir = script_dir / 'projects'
     
+    project_dir = None
     if not project_path_arg:
         # Если путь не указан, ищем все .env в папке projects
         logger.info(f"Параметр --env не указан, поиск .env файлов в: {projects_dir}")
@@ -423,7 +498,7 @@ def main() -> None:
         
         if not env_files:
             logger.error("Не найдено ни одного .env файла")
-            sys.exit(1)
+            return 1
         
         all_env_files.extend(env_files)
     else:
@@ -435,7 +510,7 @@ def main() -> None:
         
         if not project_path.exists():
             logger.error(f"Папка проекта не существует: {project_path}")
-            sys.exit(1)
+            return 1
         
         logger.info(f"Папка проекта: {project_path}")
         
@@ -450,21 +525,55 @@ def main() -> None:
         else:
             logger.warning(f"Базовый .env файл не найден в: {projects_dir}")
         
-        # 2. Затем ищем все .env файлы в папке проекта
-        project_env_files = find_env_files(str(project_path))
+        selected_dir = project_path if project_path.is_dir() else project_path.parent
+        if selected_dir.resolve() == projects_dir.resolve():
+            project_env_files = find_env_files(str(project_path))
+            all_env_files.clear()
+        else:
+            project_dir = selected_dir
+            try:
+                env_file = project_env_file(project_dir)
+            except (OSError, ValueError) as error:
+                logger.warning(str(error))
+                return 1
+            project_env_files = [str(env_file)] if project_path.is_dir() or project_path == env_file else []
         if not project_env_files:
             logger.error(f"Не найдено .env файлов в папке проекта: {project_path}")
-            sys.exit(1)
+            return 1
         
         all_env_files.extend(project_env_files)
     
     if not all_env_files:
         logger.error("Не найдено ни одного .env файла для обработки")
-        sys.exit(1)
+        return 1
     
     # Запускаем конвертацию
-    exit_code = run_conversion(all_env_files, output_arg, debug_arg)
-    sys.exit(exit_code)
+    convert = _run_conversion if in_batch else run_conversion
+    return convert(all_env_files, output_arg, debug_arg, project_dir=project_dir)
+
+
+def run_batch() -> int:
+    projects = json.loads(sys.stdin.readline())
+    cancelled = threading.Event()
+
+    def watch_stop():
+        os.read(sys.stdin.fileno(), 1)
+        cancelled.set()
+
+    threading.Thread(target=watch_stop, daemon=True).start()
+    try:
+        with conversion_lock(cancelled):
+            result = 0
+            for index, project in enumerate(projects, 1):
+                if cancelled.is_set():
+                    return 1
+                print(f'[ПРОЕКТ {index}/{len(projects)}] {project["name"]}', flush=True)
+                code = _run_project(project['path'], project['output'], project['debug'], in_batch=True)
+                result = result or code
+            return result
+    except (ConversionBusy, OSError) as error:
+        logger.warning(str(error))
+        return 1
 
 
 if __name__ == '__main__':

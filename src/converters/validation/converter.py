@@ -12,6 +12,7 @@
 
 import os
 import subprocess
+from core.conversion_lock import run_tool
 from pathlib import Path
 from typing import Dict, Optional, Callable, Tuple
 
@@ -207,7 +208,7 @@ class ValidationConverter(BaseConverter):
         
         # 4. Ищем ring в PATH (последний приоритет)
         try:
-            result = subprocess.run(
+            result = run_tool(
                 ['where', 'ring'],
                 capture_output=True,
                 text=True,
@@ -380,7 +381,7 @@ class ValidationConverter(BaseConverter):
                 cmd_str = format_command_for_log(cmd)
                 self.logger.debug_msg(f"Команда: {cmd_str}")
             
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,

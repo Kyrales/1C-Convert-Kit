@@ -5,6 +5,7 @@
 """
 
 import subprocess
+from core.conversion_lock import run_tool
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple, TYPE_CHECKING
@@ -294,7 +295,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -377,7 +378,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -429,7 +430,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -487,7 +488,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -540,7 +541,7 @@ class V8ToolWrapper(ToolWrapper):
         try:
             if log_file.exists():
                 log_file.unlink()
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -620,7 +621,7 @@ class V8ToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -689,7 +690,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -757,7 +758,7 @@ class V8ToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -836,7 +837,7 @@ class V8ToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -951,10 +952,13 @@ class IbcmdToolWrapper(ToolWrapper):
         # Реализация будет добавлена позже
         raise NotImplementedError("Метод execute будет реализован в следующих задачах")
     
+    work_dir: Optional[Path] = None
+
+    def service_directory(self) -> Path:
+        return self.work_dir if self.work_dir is not None else Path(self.env_vars.get('V8_TEMP', 'temp'))
+
     def config_data_directory(self) -> str:
-        return self.env_vars.get(
-            'IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'),
-        )
+        return self.env_vars.get('IBCMD_DATA', str(self.service_directory() / 'ibcmd_data'))
 
     def create_infobase_with_config(
         self,
@@ -1016,7 +1020,7 @@ class IbcmdToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1039,20 +1043,14 @@ class IbcmdToolWrapper(ToolWrapper):
         self,
         db_path: Path,
         *,
-        use_server: bool = False
+        use_server: bool = False,
+        server_reference: Optional[str] = None,
     ) -> List[str]:
         """Возвращает параметры подключения ibcmd к файловой или серверной ИБ."""
-        ibcmd_data = self.env_vars.get(
-            'IBCMD_DATA',
-            str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data')
-        )
+        ibcmd_data = self.config_data_directory()
         args = [f'--data={ibcmd_data}']
         if use_server:
-            ib_server, ib_name = self._resolve_server_ib()
-            if not ib_server or not ib_name:
-                raise ToolExecutionError(
-                    "Не заданы сервер и имя базы данных для ibcmd"
-                )
+            ib_server, ib_name = self.server_database(server_reference)
             args.extend([
                 f"--dbms={self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')}",
                 f'--db-server={ib_server}',
@@ -1067,6 +1065,22 @@ class IbcmdToolWrapper(ToolWrapper):
             f"--password={self.env_vars.get('V8_IB_PWD', '')}",
         ])
         return args
+
+    def server_database(self, server_reference: Optional[str] = None) -> Tuple[str, str]:
+        if server_reference is None:
+            ib_server, ib_name = self._resolve_server_ib()
+        else:
+            server, host, name = parse_ib_reference(server_reference)
+            if not server:
+                raise ToolExecutionError("Ожидалась ссылка на серверную ИБ для ibcmd")
+            ib_server = self.env_vars.get('V8_IB_SERVER', '').strip() or host
+            ib_name = self.env_vars.get('V8_IB_NAME', '').strip() or name
+        missing = ', '.join(
+            key for key, value in (('V8_IB_SERVER', ib_server), ('V8_IB_NAME', ib_name)) if not value
+        )
+        if missing:
+            raise ToolExecutionError(f"Не заданы параметры серверной ИБ для ibcmd: {missing}")
+        return ib_server, ib_name
 
     def dump_infobase(
         self,
@@ -1088,7 +1102,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1128,7 +1142,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1165,7 +1179,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
 
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1236,7 +1250,7 @@ class IbcmdToolWrapper(ToolWrapper):
         
         self.logger.info(f"Импорт конфигурации в существующую ИБ из XML...")
         
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         ib_user = self.env_vars.get('V8_IB_USER', '')
         ib_pwd = self.env_vars.get('V8_IB_PWD', '')
         ib_server, ib_name = self._resolve_server_ib()
@@ -1281,7 +1295,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1293,7 +1307,7 @@ class IbcmdToolWrapper(ToolWrapper):
                 if ib_server and ib_name:
                     # Fallback: используем DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
-                    log_file = Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_fallback_load_xml.log'
+                    log_file = self.service_directory() / 'ibcmd_fallback_load_xml.log'
                     ib_connection = self._designer_server_connection(
                         ib_server, ib_name
                     )
@@ -1321,7 +1335,9 @@ class IbcmdToolWrapper(ToolWrapper):
         self,
         db_path: Path,
         output_dir: Path,
-        extension_name: Optional[str] = None
+        extension_name: Optional[str] = None,
+        *,
+        server_reference: Optional[str] = None,
     ) -> int:
         """
         Выгружает конфигурацию или расширение в XML файлы.
@@ -1346,53 +1362,21 @@ class IbcmdToolWrapper(ToolWrapper):
         else:
             self.logger.info(f"Выгрузка конфигурации в XML: {output_dir}...")
         
-        ibcmd_data = self.config_data_directory()
-        ib_user = self.env_vars.get('V8_IB_USER', '')
-        ib_pwd = self.env_vars.get('V8_IB_PWD', '')
-        ib_server, ib_name = self._resolve_server_ib()
-        
         export_flags = ['--force']
         if (output_dir / 'Configuration.xml').exists() and (output_dir / 'ConfigDumpInfo.xml').exists():
             export_flags.append('--sync')
-        
-        if ib_server and ib_name:
-            db_srv_dbms = self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')
-            db_srv_usr = self.env_vars.get('V8_DB_SRV_USR', '')
-            db_srv_pwd = self.env_vars.get('V8_DB_SRV_PWD', '')
-            
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'export',
-                f'--data={ibcmd_data}',
-                f'--dbms={db_srv_dbms}',
-                f'--db-server={ib_server}',
-                f'--db-name={ib_name}',
-                f'--db-user={db_srv_usr}',
-                f'--db-pwd={db_srv_pwd}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}'
-            ]
-        else:
-            # Используется только для файловых баз или для прямого указания пути к хранилищу данных автономного сервера
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'export',
-                f'--data={ibcmd_data}',
-                f'--db-path={db_path}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}'
-            ]
-        
+        cmd = [str(self.tool_path), 'infobase', 'config', 'export']
+        cmd.extend(self._infobase_connection_args(
+            db_path, use_server=server_reference is not None, server_reference=server_reference,
+        ))
         if extension_name:
             cmd.extend(['--extension', extension_name])
-        
         cmd.extend(export_flags)
         cmd.append(str(output_dir))
-        
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1468,7 +1452,7 @@ class IbcmdToolWrapper(ToolWrapper):
         
         self.logger.info(f"Загрузка конфигурации из CF: {cf_file}...")
         
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
+        ibcmd_data = self.config_data_directory()
         ib_user = self.env_vars.get('V8_IB_USER', '')
         ib_pwd = self.env_vars.get('V8_IB_PWD', '')
         ib_server, ib_name = self._resolve_server_ib()
@@ -1515,7 +1499,7 @@ class IbcmdToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1527,7 +1511,7 @@ class IbcmdToolWrapper(ToolWrapper):
                 if ib_server and ib_name:
                     # Fallback: DESIGNER для серверной ИБ
                     v8 = V8ToolWrapper(self.env_vars, self.logger)
-                    log_file = Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_fallback_load_cf.log'
+                    log_file = self.service_directory() / 'ibcmd_fallback_load_cf.log'
                     ib_connection = self._designer_server_connection(
                         ib_server, ib_name
                     )
@@ -1554,7 +1538,9 @@ class IbcmdToolWrapper(ToolWrapper):
         self, 
         db_path: Path, 
         output_file: Path,
-        extension_name: Optional[str] = None
+        extension_name: Optional[str] = None,
+        *,
+        server_reference: Optional[str] = None,
     ) -> int:
         """
         Сохраняет конфигурацию или расширение в файл.
@@ -1579,46 +1565,12 @@ class IbcmdToolWrapper(ToolWrapper):
         else:
             self.logger.info(f"Сохранение конфигурации в файл {output_file}...")
         
-        # Получаем путь к данным ibcmd
-        ibcmd_data = self.env_vars.get('IBCMD_DATA', str(Path(self.env_vars.get('V8_TEMP', 'temp')) / 'ibcmd_data'))
-        
-        # Получаем учетные данные
-        ib_user = self.env_vars.get('V8_IB_USER', '')
-        ib_pwd = self.env_vars.get('V8_IB_PWD', '')
-        
-        # Проверяем тип ИБ (файловая или серверная)
-        ib_server, ib_name = self._resolve_server_ib()
-        
-        if ib_server and ib_name:
-            db_srv_dbms = self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')
-            db_srv_usr = self.env_vars.get('V8_DB_SRV_USR', '')
-            db_srv_pwd = self.env_vars.get('V8_DB_SRV_PWD', '')
-            
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'save',
-                f'--data={ibcmd_data}',
-                f'--dbms={db_srv_dbms}',
-                f'--db-server={ib_server}',
-                f'--db-name={ib_name}',
-                f'--db-user={db_srv_usr}',
-                f'--db-pwd={db_srv_pwd}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}',
-                str(output_file)
-            ]
-        else:
-            # Файловая ИБ
-            cmd = [
-                str(self.tool_path),
-                'infobase', 'config', 'save',
-                f'--data={ibcmd_data}',
-                f'--db-path={db_path}',
-                f'--user={ib_user}',
-                f'--password={ib_pwd}',
-                str(output_file)
-            ]
-        
+        cmd = [str(self.tool_path), 'infobase', 'config', 'save']
+        cmd.extend(self._infobase_connection_args(
+            db_path, use_server=server_reference is not None, server_reference=server_reference,
+        ))
+        cmd.append(str(output_file))
+
         # Добавляем параметр расширения если указан
         if extension_name:
             cmd.extend(['--extension', extension_name])
@@ -1631,7 +1583,7 @@ class IbcmdToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1706,7 +1658,7 @@ class EdtToolWrapper(ToolWrapper):
         
         # Ищем в PATH
         try:
-            result = subprocess.run(
+            result = run_tool(
                 ['where', 'ring.bat'],
                 capture_output=True,
                 text=True,
@@ -1822,7 +1774,7 @@ class EdtToolWrapper(ToolWrapper):
 
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1917,7 +1869,7 @@ class EdtToolWrapper(ToolWrapper):
         self._log_command(cmd)
         
         try:
-            result = subprocess.run(
+            result = run_tool(
                 cmd,
                 capture_output=True,
                 text=True,

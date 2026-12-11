@@ -4,6 +4,7 @@
 Тесты для функции load_env_file с поддержкой BOM и различных кодировок
 """
 
+import os
 import sys
 from pathlib import Path
 import tempfile
@@ -164,3 +165,30 @@ class TestEnvFileLoading:
             assert result['V8_COMMAND'] == '/C "echo test=value"'
         finally:
             Path(temp_path).unlink()
+
+def test_project_env_conflict_blocks_project_api(tmp_path, capsys):
+    from src.core.convert import run_conversion
+    project = tmp_path / 'project.env'
+    project.write_text('ScriptName=conf2xml', encoding='utf-8')
+    (tmp_path / '.env').write_text('invalid', encoding='utf-8')
+
+    assert run_conversion([str(project)], project_dir=tmp_path) == 1
+    assert 'project.env' in capsys.readouterr().out
+    assert (tmp_path / '.env').read_text() == 'invalid'
+
+@pytest.mark.parametrize('select_file', [False, True])
+def test_cli_rejects_multiple_project_env_before_reading(tmp_path, select_file):
+    import subprocess
+
+    project = tmp_path / 'project.env'
+    project.write_bytes(b'ScriptName=conf2xml')
+    (tmp_path / '.env').write_bytes(b'invalid')
+    cli = _SCRIPT_DIR / 'src' / 'core' / 'convert.py'
+    result = subprocess.run(
+        [sys.executable, str(cli), '--env', str(project if select_file else tmp_path)],
+        capture_output=True, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+    )
+    assert result.returncode == 1
+    assert b'project.env' in result.stdout
+    assert 'должен быть один .env' in result.stdout.decode('utf-8')
+    assert project.read_bytes() == b'ScriptName=conf2xml'

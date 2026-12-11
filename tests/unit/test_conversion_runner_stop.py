@@ -1,88 +1,81 @@
-"""Остановка GUI не должна убивать процесс до восстановления Git-ветки."""
+"""The GUI runs one batch worker and cancels it through its input pipe."""
 
 import io
+import json
 import sys
 import threading
-import time
-from pathlib import Path
-
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.gui.conversion_runner import ConversionRunner
 
 
-@pytest.mark.parametrize("branch, expected_terminated", [("release", False), ("", True), ("%EMPTY%", True)])
-def test_stop_preserves_previous_behavior_without_git_branch(monkeypatch, tmp_path, branch, expected_terminated):
-    class Process:
-        stdout = io.BytesIO(b"first line\nsecond line\n")
-        returncode = 0
-        terminated = False
-        waited = False
-
-        def terminate(self):
-            self.terminated = True
-
-        def wait(self):
-            self.waited = True
-            return self.returncode
-
-    process = Process()
-
+def test_gui_starts_a_single_worker_for_the_batch(monkeypatch, tmp_path):
     class Window:
-        def __getitem__(self, key):
+        def __getitem__(self, _key):
             return self
 
         def get(self):
             return False
 
         def write_event_value(self, key, value):
-            if key == "-LOG-" and "first line" in value["text"]:
-                runner.stop()
+            events.append((key, value))
 
-    runner = ConversionRunner(Window())
-    runner.is_running = True
-    runner.project_start_time = time.time()
-    (tmp_path / "project.env").write_text(f"GIT_BRANCH_SRC={branch}\nEMPTY=\n", encoding="utf-8")
-    monkeypatch.setenv("EMPTY", "secret")
-    monkeypatch.setattr("src.gui.conversion_runner.PROJECTS_DIR", tmp_path / "projects", raising=False)
-    commands = []
+    class Input(io.BytesIO):
+        def close(self):
+            if not self.closed:
+                inputs.append(self.getvalue())
+            super().close()
 
-    def start_process(command, **kwargs):
+    class Process:
+        def __init__(self):
+            self.stdin = Input()
+            self.stdout = io.BytesIO('[ПРОЕКТ 2/2] beta\n'.encode('utf-8'))
+
+        def wait(self):
+            return 0
+
+    commands, inputs, events = [], [], []
+
+    def start(command, **_kwargs):
         commands.append(command)
-        return process
+        return Process()
 
-    monkeypatch.setattr("src.gui.conversion_runner.subprocess.Popen", start_process)
+    monkeypatch.setattr('src.gui.conversion_runner.subprocess.Popen', start)
+    runner = ConversionRunner(Window())
+    runner.run_conversions([
+        {'name': name, 'env_path': str(tmp_path / name / 'project.env'), 'custom_dst_path': ''}
+        for name in ('alpha', 'beta')
+    ])
 
-    runner._run_single_conversion({"name": "project", "env_path": str(tmp_path / "project.env"), "custom_dst_path": ""})
-
-    assert process.waited
-    assert process.terminated == expected_terminated
+    assert len(commands) == 1
     assert commands[0][0] == sys.executable
+    assert commands[0][-1] == '--batch'
+    assert [project['name'] for project in json.loads(inputs[0])] == ['alpha', 'beta']
+    assert [event for event, _ in events] == ['-UPDATE_STATUS-', '-CONVERSION_DONE-']
 
 
-def test_stop_terminates_quiet_process_without_git_branch(monkeypatch, tmp_path):
+def test_gui_stop_signals_quiet_worker_and_waits_for_exit(monkeypatch, tmp_path):
     entered = threading.Event()
-    released = threading.Event()
+    cancelled = threading.Event()
+    waited = threading.Event()
 
-    class Output:
+    class Input(io.BytesIO):
+        def close(self):
+            cancelled.set()
+            super().close()
+
+    class Output(io.BytesIO):
         def readline(self):
             entered.set()
-            released.wait(3)
+            cancelled.wait(3)
             return b''
 
     class Process:
+        stdin = Input()
         stdout = Output()
-        returncode = 1
-        terminated = False
-
-        def terminate(self):
-            self.terminated = True
-            released.set()
 
         def wait(self):
-            return self.returncode
+            waited.set()
+            return 1
 
     class Window:
         def __getitem__(self, key):
@@ -94,23 +87,18 @@ def test_stop_terminates_quiet_process_without_git_branch(monkeypatch, tmp_path)
         def write_event_value(self, key, value):
             pass
 
-    process = Process()
+    monkeypatch.setattr('src.gui.conversion_runner.subprocess.Popen', lambda *args, **kwargs: Process())
     runner = ConversionRunner(Window())
-    runner.is_running = True
-    runner.project_start_time = time.time()
-    (tmp_path / 'project.env').write_text('GIT_BRANCH_SRC=\n', encoding='utf-8')
-    monkeypatch.setattr('src.gui.conversion_runner.PROJECTS_DIR', tmp_path / 'projects')
-    monkeypatch.setattr('src.gui.conversion_runner.subprocess.Popen', lambda *args, **kwargs: process)
-    worker = threading.Thread(target=runner._run_single_conversion, args=({
-        'name': 'project', 'env_path': str(tmp_path / 'project.env'), 'custom_dst_path': ''
-    },))
+    project = {'name': 'demo', 'env_path': str(tmp_path / 'project.env'), 'custom_dst_path': ''}
+    worker = threading.Thread(target=runner.run_conversions, args=([project],))
     worker.start()
     try:
         assert entered.wait(1)
         runner.stop()
         worker.join(1)
-        assert process.terminated
+        assert cancelled.is_set()
+        assert waited.is_set()
         assert not worker.is_alive()
     finally:
-        released.set()
+        cancelled.set()
         worker.join(3)
