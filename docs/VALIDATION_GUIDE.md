@@ -38,7 +38,6 @@
 ### Опциональные
 
 - Переменная окружения `EDTCLI_TOOL` с путем к 1cedtcli.exe
-- Переменная окружения `RING_TOOL` с путем к ring.bat
 
 ## Быстрый старт
 
@@ -87,7 +86,6 @@ V8_EDT_VERSION=2024.2
 EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2024.2\1cedtcli.exe
 
 # Путь к ring.bat (опционально, используется если 1cedtcli не найден)
-RING_TOOL=C:\Users\User\AppData\Local\Programs\ring\ring.bat
 
 # Временная директория (опционально)
 V8_TEMP=f:\temp\1c
@@ -171,7 +169,6 @@ EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2023.3\1cedtcli.exe
 ScriptName=edt-validate
 V8_SRC_PATH=f:\Projects\MyProject
 V8_DST_PATH=f:\Reports
-RING_TOOL=C:\Users\User\AppData\Local\Programs\ring\ring.bat
 V8_EDT_VERSION=2024.2
 ```
 
@@ -246,7 +243,6 @@ V8_EDT_VERSION=2024.2
 [ОШИБКА] Инструмент не найден: EDT инструмент не найден.
 Установите ring или 1C:EDT, либо укажите путь в переменных:
   - EDTCLI_TOOL - путь к 1cedtcli.exe (рекомендуется)
-  - RING_TOOL - путь к ring.bat
 ```
 
 **Решение:**

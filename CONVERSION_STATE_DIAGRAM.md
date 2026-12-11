@@ -202,7 +202,7 @@ stateDiagram-v2
         VAL_REPORT --> VAL_STRUCTURE
         VAL_STRUCTURE : _validate_edt_structure()\nDT-INF + .project + src + metadata
         VAL_STRUCTURE --> VAL_TOOL
-        VAL_TOOL : find EDT tool\nEDTCLI_TOOL -> auto-search 1cedtcli\n-> RING_TOOL -> where ring
+        VAL_TOOL : find EDT tool\nEDTCLI_TOOL -> auto-search 1cedtcli\n-> ring in PATH
         VAL_TOOL --> VAL_RUN
         VAL_RUN : run validate command\n(edtcli or ring)
         VAL_RUN --> VAL_PARSE

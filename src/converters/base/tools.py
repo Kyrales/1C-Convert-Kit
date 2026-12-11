@@ -5,10 +5,12 @@
 """
 
 import subprocess
+import os
+import re
 from core.conversion_lock import run_tool
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, Optional, List, Tuple, TYPE_CHECKING
+from typing import Dict, Optional, List, Tuple, Mapping, TYPE_CHECKING
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -16,6 +18,43 @@ if TYPE_CHECKING:
 
 from .converter import Logger, ToolNotFoundError, ToolExecutionError
 from .ib_utils import parse_ib_reference
+
+
+def find_edt_tool(env_vars: Mapping[str, str]) -> Optional[Tuple[str, Path]]:
+    """Общий поиск EDT CLI и резервного ring указанной версии."""
+    explicit = env_vars.get('EDTCLI_TOOL', '').strip().strip('"')
+    if explicit and Path(explicit).is_file():
+        return 'edtcli', Path(explicit)
+    version = env_vars.get('V8_EDT_VERSION', '').strip()
+    root = Path(os.environ.get('PROGRAMW6432') or os.environ.get('ProgramFiles', 'C:/Program Files'))
+    components = root / '1C' / '1CE' / 'components'
+    candidates = []
+    requested = tuple(int(part) for part in version.split('.')) if version else ()
+    for directory in components.glob('1c-edt-*'):
+        match = re.match(r'1c-edt-(\d+(?:\.\d+)*)(?:$|[^.\d])', directory.name)
+        if not match:
+            continue
+        installed = tuple(int(part) for part in match[1].split('.'))
+        if requested and installed != requested:
+            continue
+        tool = directory / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
+        if tool.is_file():
+            candidates.append((installed, str(tool), tool))
+    if candidates:
+        return 'edtcli', max(candidates)[2]
+    if version:
+        old = root / '1cv8' / version / ('1cedtcli.exe' if os.name == 'nt' else '1cedtcli')
+        if old.is_file():
+            return 'edtcli', old
+    for entry in os.environ.get('PATH', '').split(os.pathsep):
+        if not entry:
+            continue
+        tool = Path(entry.strip('"')) / ('ring.bat' if os.name == 'nt' else 'ring')
+        if tool.is_file():
+            if not version:
+                raise ToolNotFoundError('Для запуска ring укажите V8_EDT_VERSION')
+            return 'ring', tool
+    return None
 
 
 def format_command_for_log(cmd: List[str]) -> str:
@@ -1618,82 +1657,16 @@ class EdtToolWrapper(ToolWrapper):
     use_edtcli: bool
     
     def __init__(self, env_vars: Dict[str, str], logger: Logger):
-        super().__init__(env_vars, logger)
         self.use_ring = False
         self.use_edtcli = False
+        super().__init__(env_vars, logger)
     
     def find_tool(self) -> Optional[Path]:
-        """
-        Находит 1cedtcli или ring  в системе.
-        
-        Returns:
-            Path или None: Путь к инструменту или None если не найден
-        """
-        # Сначала ищем edtcli (приоритет выше, так как более надежный)
-        edtcli_path = self._find_edtcli()
-        if edtcli_path:
-            self.use_edtcli = True
-            return edtcli_path
-        
-        # Затем ищем ring
-        ring_path = self._find_ring()
-        if ring_path:
-            self.use_ring = True
-            return ring_path
-        
-        return None
-    
-    def _find_ring(self) -> Optional[Path]:
-        """
-        Ищет ring.bat в PATH.
-        
-        Returns:
-            Path или None: Путь к ring.bat или None если не найден
-        """
-        # Проверяем переменную RING_TOOL
-        if 'RING_TOOL' in self.env_vars:
-            tool_path = Path(self.env_vars['RING_TOOL'].strip('"'))
-            if tool_path.exists():
-                return tool_path
-        
-        # Ищем в PATH
-        try:
-            result = run_tool(
-                ['where', 'ring.bat'],
-                capture_output=True,
-                text=True,
-                shell=True
-            )
-            if result.returncode == 0:
-                ring_path = Path(result.stdout.strip().split('\n')[0])
-                if ring_path.exists():
-                    return ring_path
-        except Exception:
-            pass
-        
-        return None
-    
-    def _find_edtcli(self) -> Optional[Path]:
-        """
-        Ищет 1cedtcli.exe.
-        
-        Returns:
-            Path или None: Путь к 1cedtcli.exe или None если не найден
-        """
-        # Проверяем переменную EDTCLI_TOOL
-        if 'EDTCLI_TOOL' in self.env_vars:
-            tool_path = Path(self.env_vars['EDTCLI_TOOL'].strip('"'))
-            if tool_path.exists():
-                return tool_path
-        
-        # Ищем по версии V8_EDT_VERSION
-        edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
-        default_path = Path(f"C:/Program Files/1cv8/{edt_version}/1cedtcli.exe")
-        if default_path.exists():
-            return default_path
-        
-        return None
-    
+        selected = find_edt_tool(self.env_vars)
+        self.use_edtcli = bool(selected and selected[0] == 'edtcli')
+        self.use_ring = bool(selected and selected[0] == 'ring')
+        return selected[1] if selected else None
+
     def execute(self, *args: str, **kwargs: str) -> subprocess.CompletedProcess[str]:
         """
         Выполняет команду EDT инструмента.
@@ -1754,7 +1727,7 @@ class EdtToolWrapper(ToolWrapper):
         elif self.use_ring:
             # Используем ring
             # Команда: ring.bat edt@<version> workspace export --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
+            edt_version = self.env_vars.get('V8_EDT_VERSION', '')
             cmd = [
                 str(self.tool_path),
                 f'edt@{edt_version}',
@@ -1853,7 +1826,7 @@ class EdtToolWrapper(ToolWrapper):
         elif self.use_ring:
             # Используем ring
             # Команда: ring.bat edt@<version> workspace import --project <project> --configuration-files <xml> --workspace-location <workspace>
-            edt_version = self.env_vars.get('V8_EDT_VERSION', '2025.1.5')
+            edt_version = self.env_vars.get('V8_EDT_VERSION', '')
             cmd = [
                 str(self.tool_path),
                 f'edt@{edt_version}',

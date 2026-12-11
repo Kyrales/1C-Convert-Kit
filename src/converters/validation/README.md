@@ -13,7 +13,6 @@
 Необязательные:
 
 - `EDTCLI_TOOL` — путь к `1cedtcli.exe`
-- `RING_TOOL` — путь к `ring.bat`
 - `V8_EDT_VERSION` — версия EDT для поиска инструмента
 
 ## Что проверяется
