@@ -76,6 +76,20 @@ class ExtensionConverter(BaseConverter):
     
     
     
+    def cleanup_flag(self, source_type: SourceType) -> str:
+        script = self.env_vars.get('ScriptName', '').lower()
+        return 'V8_EXT_CLEAN_DST' if source_type == SourceType.CFE_FILE and script in ('ext2xml', 'ext2edt') else ''
+
+    def cleanup_paths(self):
+        paths = super().cleanup_paths()
+        if self.base_ib:
+            server, _, base_path = parse_ib_reference(self.base_ib)
+            if not server:
+                paths += (Path(base_path or self.base_ib),)
+        elif self.base_config:
+            paths += (Path(self.base_config),)
+        return paths
+
     def _validate_specific(self) -> None:
         """
         Специфичная валидация для конвертера расширений.
@@ -693,14 +707,6 @@ class ExtensionConverter(BaseConverter):
         
         output_dir = Path(self.dst_path)
         self._validate_export_path(output_dir)
-        protected_paths = (Path(self.src_path), self.temp_dir)
-        if self.base_ib:
-            is_server, _, base_path = parse_ib_reference(self.base_ib)
-            if not is_server:
-                protected_paths += (Path(base_path or self.base_ib),)
-        elif self.base_config:
-            protected_paths += (Path(self.base_config),)
-        self._validate_output_cleanup(output_dir, 'V8_EXT_CLEAN_DST', protected_paths)
 
         try:
             # Этап 1: Подготовка базовой ИБ

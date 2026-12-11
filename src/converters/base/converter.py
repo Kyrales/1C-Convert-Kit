@@ -571,6 +571,7 @@ class BaseConverter(ABC):
         """
         try:
             self.logger.info("Начало конвертации...")
+            self.validate_cleanup()
             
             # Создаем временную директорию
             self.temp_dir = self.create_temp_dir()
@@ -681,11 +682,26 @@ class BaseConverter(ABC):
         if not self.silent:
             self.logger.info(f"{stage}: {percent}%")
 
+    def cleanup_flag(self, source_type: SourceType) -> str:
+        return ''
+
+    def cleanup_paths(self) -> Tuple[Path, ...]:
+        server, _, source = parse_ib_reference(self.src_path)
+        paths = () if server else (Path(source),)
+        paths += (Path(self.env_vars.get('V8_TEMP', os.path.join(tempfile.gettempdir(), '1c'))),)
+        return paths + ((self.temp_dir,) if self.temp_dir is not None else ())
+
+    def validate_cleanup(self) -> None:
+        flag = self.cleanup_flag(self.detect_source_type())
+        if flag and self.env_vars.get(flag) == '1':
+            self._validate_output_cleanup(Path(self.dst_path), flag, self.cleanup_paths())
+
     def _validate_output_cleanup(
         self, path: Path, flag_name: str, protected_paths: Tuple[Path, ...]
     ) -> None:
         if self.env_vars.get(flag_name, '0') != '1':
             return
+        self._validate_export_path(path)
         destination = path.resolve()
         if destination == destination.parent:
             raise ValidationError(f"Очистка корневого каталога запрещена ({flag_name}=1): {path}")
@@ -742,6 +758,7 @@ class BaseConverter(ABC):
         """
         if self.env_vars.get(env_key, '0') != '1':
             return
+        self.validate_cleanup()
         self.logger.info(f"Очистка каталога назначения ({flag_name}=1): {path}")
         if path.exists():
             for child in path.iterdir():

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from .project_scanner import GroupDict, ProjectDict, TreeIndex, TreeItem
 
 from .sg_import import sg
-from ..core.convert import load_env_file, project_env_file
+from ..core.convert import load_env_file, merge_env_files, project_env_file, validate_project_cleanup
 from .constants import COLORS, PARAMS_DEPEND_FILE, PARAMS_DESC_FILE, PROJECTS_DIR, SCRIPT_DIR, VERSION
 from .conversion_runner import ConversionRunner
 from .project_editor import ProjectEditorDialog
@@ -595,6 +595,15 @@ class CyberpunkGUI:
             )
 
         if new_path:
+            try:
+                env_file = project_env_file(Path(project["path"]))
+                params = load_env_file(str(env_file), silent=True)
+                if params is None:
+                    raise ValueError(f"Не удалось прочитать {env_file}")
+                self._validate_project_cleanup({**params, "V8_DST_PATH": new_path})
+            except Exception as error:
+                sg.popup(str(error), background_color=COLORS["bg"], text_color=COLORS["warning"])
+                return
             project["custom_dst_path"] = new_path
             tree_item = self.project_tree.get(project["relative_path"])
             if tree_item is not None and tree_item["item_type"] == ITEM_TYPE_PROJECT:
@@ -723,6 +732,7 @@ class CyberpunkGUI:
             new_script = str(result["script"])
             new_folder = original_folder.parent / new_name
             env_filename = f"{self._sanitize_filename(new_name)}_{new_script}.env"
+            self._validate_project_cleanup(params)
             self._replace_project_env(old_env, new_folder, env_filename, params)
             self.scan_projects()
             self._select_item_by_path(new_folder)
@@ -947,6 +957,11 @@ class CyberpunkGUI:
                 break
         _ = window.close()  # type: ignore[attr-defined]
         return result
+
+    def _validate_project_cleanup(self, params: dict[str, str]) -> None:
+        base_files = [path for path in PROJECTS_DIR.glob("*.env") if path.is_file()]
+        base = merge_env_files([str(base_files[0])], silent=True) if base_files else {}
+        validate_project_cleanup({**(base or {}), **params}, SCRIPT_DIR)
 
     def _replace_project_env(
         self, old_env: Path, folder: Path, filename: str, params: dict[str, str],

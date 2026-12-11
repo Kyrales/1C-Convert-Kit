@@ -277,6 +277,25 @@ def project_env_file(project_dir: Path) -> Path:
     return files[0]
 
 
+def validate_project_cleanup(env_vars: Dict[str, str], base_dir: Path) -> None:
+    from converters.base.ib_utils import parse_ib_reference
+    from converters.registry import ConverterRegistry
+
+    values = resolve_env_references(env_vars, os.environ)
+    if not values.get('V8_SRC_PATH') or not values.get('V8_DST_PATH'):
+        return
+    for key in ('V8_SRC_PATH', 'V8_DST_PATH', 'V8_TEMP', 'V8_BASE_IB', 'V8_BASE_CONFIG', 'IBCMD_DATA'):
+        value = values.get(key)
+        if not value:
+            continue
+        server, _, path = parse_ib_reference(value) if key in ('V8_SRC_PATH', 'V8_BASE_IB') else (False, '', value)
+        if not server:
+            values[key] = str(base_dir / path)
+    converter_class = ConverterRegistry().get_converter(values.get('ScriptName', ''))
+    if converter_class:
+        converter_class(values, silent=True).validate_cleanup()
+
+
 def run_conversion(
     env_files: List[str], output_path: Optional[str] = None, debug: bool = False,
     *, project_dir: Optional[Path] = None,
@@ -356,8 +375,11 @@ def run_conversion(
     
     # Создаем и запускаем конвертер
     try:
+        converter = converter_class(env_vars, silent=False, debug=debug)
+        validate_cleanup = getattr(converter, 'validate_cleanup', None)
+        if validate_cleanup:
+            validate_cleanup()
         with source_git_branch(src_path, env_vars.get('GIT_BRANCH_SRC', '').strip(), dst_path):
-            converter = converter_class(env_vars, silent=False, debug=debug)
             converter.validate()
             exit_code = converter.convert()
         

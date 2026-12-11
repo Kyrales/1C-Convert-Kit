@@ -141,3 +141,17 @@ def test_conf2edt_from_cf_uses_ibcmd_for_intermediate_steps(tmp_path):
     assert calls[1][0] == "export_xml"
     assert calls[2][0] == "import_edt"
     assert calls[2][2] == dst_project
+
+def test_clean_destination_rejects_source_or_workdir_overlap(tmp_path):
+    source = tmp_path / 'output' / 'source'
+    source.mkdir(parents=True)
+    metadata = source / 'Configuration.xml'
+    metadata.write_text('<Configuration/>', encoding='utf-8')
+    converter = ConfigurationConverter({
+        'ScriptName': 'conf2xml', 'V8_SRC_PATH': str(source),
+        'V8_DST_PATH': str(source.parent), 'V8_CONF_CLEAN_DST': '1',
+        'V8_TEMP': str(tmp_path / 'temp'),
+    }, silent=True)
+
+    assert converter.convert() == 1
+    assert metadata.read_text(encoding='utf-8') == '<Configuration/>'
