@@ -222,3 +222,25 @@ def test_ibcmd_server_save_preserves_selected_reference_and_db_override(tmp_path
     assert '--db-name=target' in commands[0]
     assert commands[0][-2:] == ['--extension', 'Module']
     assert not any(arg.startswith('--db-path=') for arg in commands[0])
+
+def test_incomplete_ibcmd_source_does_not_clear_destination(tmp_path):
+    output = tmp_path / 'output'
+    output.mkdir()
+    existing = output / 'keep.txt'
+    existing.touch()
+    for source in ('/Scluster', 'Srvr="cluster";Ref="";'):
+        converter = ConfigurationConverter({
+            'ScriptName': 'conf2xml', 'V8_SRC_PATH': source,
+            'V8_DST_PATH': str(output), 'V8_CONF_CLEAN_DST': '1',
+            'V8_CONVERT_TOOL': 'ibcmd', 'V8_TEMP': str(tmp_path / 'temp'),
+        }, silent=True)
+        assert converter.convert() == 1
+        assert existing.is_file()
+
+
+def test_explicit_file_reference_keeps_unc_and_posix_root():
+    from src.converters.base.ib_utils import parse_ib_reference
+
+    unc = chr(92) * 2 + 'server' + chr(92) + 'share'
+    assert parse_ib_reference('/F' + unc) == (False, '', unc)
+    assert parse_ib_reference('/F/tmp/file-db') == (False, '', '/tmp/file-db')

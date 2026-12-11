@@ -220,6 +220,11 @@ class ConfigurationConverter(BaseConverter):
         """
         # Определяем тип источника
         source_type = self.detect_source_type()
+        if (
+            source_type == SourceType.SERVER_IB and self.convert_tool == 'ibcmd'
+            and self.env_vars.get('ScriptName', '').lower() in ('conf2xml', 'conf2edt', 'conf2cf')
+        ):
+            self.ibcmd_tool.server_database(self.src_path)
         self.log_info(f"Тип источника: {source_type.value}")
         
         # Маршрутизация по типу источника

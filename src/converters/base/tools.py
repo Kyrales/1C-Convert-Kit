@@ -1050,21 +1050,7 @@ class IbcmdToolWrapper(ToolWrapper):
         ibcmd_data = self.config_data_directory()
         args = [f'--data={ibcmd_data}']
         if use_server:
-            if server_reference is None:
-                ib_server, ib_name = self._resolve_server_ib()
-            else:
-                server, host, name = parse_ib_reference(server_reference)
-                if not server:
-                    raise ToolExecutionError("Ожидалась ссылка на серверную ИБ для ibcmd")
-                ib_server = self.env_vars.get('V8_IB_SERVER') or host
-                ib_name = self.env_vars.get('V8_IB_NAME') or name
-            if not ib_server or not ib_name:
-                missing = ', '.join(
-                    key for key, value in (('V8_IB_SERVER', ib_server), ('V8_IB_NAME', ib_name)) if not value
-                )
-                raise ToolExecutionError(
-                    f"Не заданы параметры серверной ИБ для ibcmd: {missing}"
-                )
+            ib_server, ib_name = self.server_database(server_reference)
             args.extend([
                 f"--dbms={self.env_vars.get('V8_DB_SRV_DBMS', 'MSSQLServer')}",
                 f'--db-server={ib_server}',
@@ -1079,6 +1065,22 @@ class IbcmdToolWrapper(ToolWrapper):
             f"--password={self.env_vars.get('V8_IB_PWD', '')}",
         ])
         return args
+
+    def server_database(self, server_reference: Optional[str] = None) -> Tuple[str, str]:
+        if server_reference is None:
+            ib_server, ib_name = self._resolve_server_ib()
+        else:
+            server, host, name = parse_ib_reference(server_reference)
+            if not server:
+                raise ToolExecutionError("Ожидалась ссылка на серверную ИБ для ibcmd")
+            ib_server = self.env_vars.get('V8_IB_SERVER', '').strip() or host
+            ib_name = self.env_vars.get('V8_IB_NAME', '').strip() or name
+        missing = ', '.join(
+            key for key, value in (('V8_IB_SERVER', ib_server), ('V8_IB_NAME', ib_name)) if not value
+        )
+        if missing:
+            raise ToolExecutionError(f"Не заданы параметры серверной ИБ для ibcmd: {missing}")
+        return ib_server, ib_name
 
     def dump_infobase(
         self,

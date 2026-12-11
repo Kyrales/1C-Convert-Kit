@@ -203,7 +203,7 @@ class SourceDetector:
             return SourceType.SERVER_IB
         
         # Проверка на файловую ИБ (формат /Fpath)
-        if path.strip().lower().startswith('/f') or (file_path and file_path != path.strip()):
+        if file_path and file_path != path.strip():
             return SourceType.FILE_IB
         
         # Проверка на .cf файл

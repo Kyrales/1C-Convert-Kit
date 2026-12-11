@@ -1,17 +1,25 @@
 from typing import Tuple
+import os
 import re
+from pathlib import Path
 
 def parse_ib_reference(value: str) -> Tuple[bool, str, str]:
     s = (value or "").strip()
     if not s:
         return False, "", ""
     sl = s.lower()
-    if 'srvr=' in sl and 'ref=' in sl:
-        m = re.search(r'(?i)srvr\s*=\s*"?([^";]+)"?;.*?ref\s*=\s*"?([^";]+)"?', s)
-        if m:
-            server = m.group(1).strip('\\/ ')
-            base = m.group(2).strip('\\/ ')
-            return True, server, base
+    if os.name != 'nt' and sl.startswith(('/s', '/f')):
+        raw = Path(s)
+        if raw.exists() or (not s.startswith(('/S', '/F')) and raw.parent != Path('/') and raw.parent.is_dir()):
+            return False, "", s
+    fields = dict(
+        (key.lower(), (quoted or plain).strip('\\/ '))
+        for key, quoted, plain in re.findall(
+            r'(?i)(?:^|;)\s*(srvr|ref)\s*=\s*(?:"([^"]*)"|([^;]*))', s,
+        )
+    )
+    if fields:
+        return True, fields.get('srvr', ''), fields.get('ref', '')
     if sl.startswith('/s'):
         rest = s[2:]
         if rest.startswith('\\') or rest.startswith('/'):
