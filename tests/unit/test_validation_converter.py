@@ -9,6 +9,71 @@ from src.converters.validation.converter import ValidationConverter
 from src.converters.base.converter import ValidationError, SourceType
 
 
+def _edt_case(tmp_path, nature, metadata):
+    project = tmp_path / 'project'
+    (project / 'DT-INF').mkdir(parents=True)
+    (project / 'src').mkdir()
+    (project / '.project').write_text(
+        f'<projectDescription><natures><nature>com._1c.g5.v8.dt.core.{nature}</nature></natures></projectDescription>')
+    if metadata:
+        path = project / metadata
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('<metadata/>')
+    converter = ValidationConverter({'V8_SRC_PATH': str(project), 'V8_DST_PATH': str(tmp_path / 'absent-report')}, silent=True)
+    return converter, project
+
+
+@pytest.mark.parametrize('kind', ['ExternalDataProcessors', 'ExternalReports'])
+def test_external_project_rejected_before_report_creation(tmp_path, monkeypatch, kind):
+    converter, _ = _edt_case(tmp_path, 'V8ExternalObjectsNature', f'src/{kind}/Test/Test.mdo')
+    monkeypatch.setattr(converter, '_find_edt_tool', lambda: pytest.fail('must not start tool'))
+    with pytest.raises(ValidationError, match='только конфигурации и расширения'):
+        converter._do_convert()
+    assert not Path(converter.dst_path).exists()
+
+
+@pytest.mark.parametrize('nature,metadata', [
+    ('V8ExternalObjectsNature', 'src/Configuration/Configuration.mdo'),
+    ('V8ConfigurationNature', 'src/Extension/Extension.mdo'),
+    ('V8ExtensionNature', 'DT-INF/Configuration.xml'),
+    ('UnknownNature', 'src/ExternalReports/Test/Test.mdo'),
+])
+def test_conflicting_or_unknown_edt_structure(tmp_path, nature, metadata):
+    converter, project = _edt_case(tmp_path, nature, metadata)
+    with pytest.raises(ValidationError, match='структур|метаданных'):
+        converter._validate_edt_structure(project)
+
+
+def test_malformed_project_xml(tmp_path):
+    converter, project = _edt_case(tmp_path, 'V8ConfigurationNature', 'src/Configuration/Configuration.mdo')
+    (project / '.project').write_text('<broken>')
+    with pytest.raises(ValidationError, match='.project'):
+        converter._validate_edt_structure(project)
+
+
+@pytest.mark.parametrize('metadata', ['DT-INF/Configuration.xml', 'src/Configuration/Configuration.mdo', 'src/Extension/Extension.mdo'])
+def test_directory_cannot_be_metadata_file(tmp_path, metadata):
+    converter, project = _edt_case(tmp_path, '', '')
+    (project / '.project').write_text('<projectDescription/>')
+    (project / metadata).mkdir(parents=True)
+    with pytest.raises(ValidationError, match='ожидается файл'):
+        converter._validate_edt_structure(project)
+
+
+@pytest.mark.parametrize('relative,external', [
+    ('cf/otusJenkinsExampleEDT', False), ('cfe/otusJenkinsExampleEDT.Колонтитулы', False),
+    ('epf/ТестоваяОбработка', True),
+])
+def test_real_edt_fixture_types(relative, external):
+    project = Path(__file__).parents[1] / 'fixtures' / relative
+    converter = ValidationConverter({'V8_SRC_PATH': str(project), 'V8_DST_PATH': 'unused'}, silent=True)
+    if external:
+        with pytest.raises(ValidationError, match='только конфигурации и расширения'):
+            converter._validate_edt_structure(project)
+    else:
+        converter._validate_edt_structure(project)
+
+
 class TestValidationConverter:
     """Тесты для конвертера валидации."""
     
@@ -102,6 +167,9 @@ class TestValidationConverter:
             # Создаем директорию DT-INF
             dt_inf = src_path / 'DT-INF'
             dt_inf.mkdir()
+            (src_path / '.project').write_text('<projectDescription/>')
+            (src_path / 'src/Configuration').mkdir(parents=True)
+            (src_path / 'src/Configuration/Configuration.mdo').touch()
             
             env_vars = {
                 'V8_SRC_PATH': str(src_path),
@@ -168,7 +236,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             env_vars = {
                 'V8_SRC_PATH': str(src_path),
@@ -193,7 +261,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             src_dir = src_path / 'src'
             src_dir.mkdir()
@@ -222,7 +290,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             src_dir = src_path / 'src'
             src_dir.mkdir()
@@ -251,7 +319,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             src_dir = src_path / 'src'
             src_dir.mkdir()
@@ -283,7 +351,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             src_dir = src_path / 'src'
             src_dir.mkdir()
@@ -312,7 +380,7 @@ class TestValidationConverterStructureCheck:
             dt_inf.mkdir()
             
             project_file = src_path / '.project'
-            project_file.write_text('<?xml version="1.0" encoding="UTF-8"?>')
+            project_file.write_text('<projectDescription/>')
             
             src_dir = src_path / 'src'
             src_dir.mkdir()

@@ -10,8 +10,8 @@
 
 import sys
 import json
-import threading
-import time
+from contextlib import contextmanager
+from unittest.mock import patch
 from pathlib import Path
 
 # Добавляем корень проекта в путь
@@ -44,6 +44,7 @@ from src.gui.project_editor import ProjectEditorDialog
 from src.gui.constants import PARAMS_DESC_FILE
 
 
+@contextmanager
 def auto_close_dialog(dialog, delay=3):
     """
     Автоматически закрывает диалог через указанное время
@@ -52,13 +53,13 @@ def auto_close_dialog(dialog, delay=3):
         dialog: экземпляр ProjectEditorDialog
         delay: задержка в секундах перед закрытием
     """
-    time.sleep(delay)
-    if dialog.window:
-        try:
-            # Генерируем событие закрытия окна
-            dialog.window.write_event_value(sg.WIN_CLOSED, None)
-        except:
-            pass
+    original = sg.Window.__init__
+    def create_window(window, *args, **kwargs):
+        original(window, *args, **kwargs)
+        window.TKroot.after(int(delay * 1000), lambda: window.write_event_value(sg.WIN_CLOSED, None))
+    # Tk callbacks must run in its owning thread, including unthreaded Tcl builds.
+    with patch.object(sg.Window, '__init__', create_window):
+        yield
 
 
 def test_dialog_opens_and_closes():
@@ -98,8 +99,6 @@ def test_dialog_opens_and_closes():
     
     # Запускаем таймер автоматического закрытия
     print("\n3. Запуск таймера автоматического закрытия (3 секунды)...")
-    close_thread = threading.Thread(target=auto_close_dialog, args=(dialog, 3), daemon=True)
-    close_thread.start()
     
     # Открываем диалог
     print("\n4. Открытие диалога...")
@@ -107,7 +106,8 @@ def test_dialog_opens_and_closes():
     print()
     
     try:
-        result = dialog.show()
+        with auto_close_dialog(dialog, 3):
+            result = dialog.show()
         
         if result is None:
             print("\n5. Результат:")
@@ -166,11 +166,10 @@ def test_multiple_dialogs():
             )
             
             # Автоматическое закрытие через 2 секунды
-            close_thread = threading.Thread(target=auto_close_dialog, args=(dialog, 2), daemon=True)
-            close_thread.start()
             
             print(f"   ⏱ Открытие диалога (автозакрытие через 2 сек)...")
-            result = dialog.show()
+            with auto_close_dialog(dialog, 2):
+                result = dialog.show()
             
             print(f"   ✓ Режим '{mode}' работает корректно")
             success_count += 1
@@ -182,8 +181,7 @@ def test_multiple_dialogs():
     print(f"ИТОГО: {success_count}/{len(modes)} тестов пройдено")
     print("=" * 80)
     
-    # Проверяем, что хотя бы один тест прошел (могут быть проблемы с Tcl в некоторых режимах)
-    assert success_count > 0, f"Ни один тест не прошел: {success_count}/{len(modes)}"
+    assert success_count == len(modes), f"Не все режимы прошли: {success_count}/{len(modes)}"
 
 
 if __name__ == '__main__':

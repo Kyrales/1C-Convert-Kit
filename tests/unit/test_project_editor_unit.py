@@ -8,6 +8,7 @@ Unit-тесты для ProjectEditorDialog (без GUI)
 import sys
 import unittest
 import json
+import pytest
 from pathlib import Path
 
 # Добавляем корень проекта в путь
@@ -328,3 +329,61 @@ def test_save_preserves_inherited_required_paths(tmp_path):
     assert dialog._parameters_for_save(values, 'conf2cf') == {'ScriptName': 'conf2cf', 'V8_DST_PATH': 'edited.cf'}
     env.write_text('V8_SRC_PATH=base-source\n', encoding='utf-8')
     assert dialog._parameters_for_save(values, 'conf2cf')['V8_SRC_PATH'] == 'base-source'
+
+
+@pytest.mark.parametrize('mode', ['add', 'copy', 'edit'])
+@pytest.mark.parametrize('name', ['.draft', '__draft', '~draft', '  .draft  '])
+def test_service_project_names_rejected(mode, name):
+    dialog = ProjectEditorDialog.__new__(ProjectEditorDialog)
+    dialog.mode = mode
+    dialog.existing_projects = []
+    dialog.project_data = {'name': 'Original'}
+    valid, reason = dialog._validate_project_name(name)
+    assert not valid
+    assert 'служебными' in reason
+    assert dialog.project_data == {'name': 'Original'}
+
+
+@pytest.mark.parametrize('name', ['_draft', 'Демо', 'My Project'])
+def test_normal_project_names_still_allowed(name):
+    dialog = ProjectEditorDialog.__new__(ProjectEditorDialog)
+    dialog.mode = 'add'
+    dialog.existing_projects = []
+    assert dialog._validate_project_name(name)[0]
+
+
+def test_dp_cleanup_remains_boolean_and_explicit_zero_survives_save(tmp_path):
+    descriptions = json.loads(PARAMS_DESC_FILE.read_text(encoding='utf-8'))
+    dialog = ProjectEditorDialog.__new__(ProjectEditorDialog)
+    assert dialog._detect_param_type('V8_DP_CLEAN_DST', descriptions['common']['V8_DP_CLEAN_DST']) == 'boolean'
+    env = tmp_path / 'project.env'
+    env.write_text('ScriptName=dp2epf\nV8_DP_CLEAN_DST=0\n', encoding='utf-8')
+    dialog.project_data = {'env_path': str(env)}
+    dialog.base_env_params = {'V8_DP_CLEAN_DST': '1'}
+    dialog._get_script_params = lambda script: {'V8_DP_CLEAN_DST': {'required': False}}
+    values = {'-CHK_V8_DP_CLEAN_DST-': True, '-VAL_V8_DP_CLEAN_DST-': '0'}
+    saved = dialog._parameters_for_save(values, 'dp2epf')
+    assert saved['V8_DP_CLEAN_DST'] == '0'
+
+
+@pytest.mark.parametrize('stored', ['0', ''])
+def test_cleanup_override_survives_reopening_real_editor(tmp_path, monkeypatch, stored):
+    descriptions = json.loads(PARAMS_DESC_FILE.read_text(encoding='utf-8'))
+    dependencies = json.loads((PARAMS_DESC_FILE.parent / 'params_depend.json').read_text(encoding='utf-8'))
+    env = tmp_path / 'project.env'
+    env.write_text(f'ScriptName=dp2epf\nV8_DP_CLEAN_DST={stored}\n', encoding='utf-8')
+    monkeypatch.setattr(ProjectEditorDialog, '_load_base_env', lambda self: {'V8_DP_CLEAN_DST': '1'})
+    for _ in range(2):
+        dialog = ProjectEditorDialog(descriptions, dependencies, mode='edit',
+                                     project_data={'name': 'Demo', 'script': 'dp2epf', 'env_path': str(env)})
+        layout, _ = dialog._create_layout()
+        window = sg.Window('Regression test', layout, finalize=True)
+        try:
+            assert window['-CHK_V8_DP_CLEAN_DST-'].get()
+            assert (window['-VAL_V8_DP_CLEAN_DST-'].get() or '') == stored
+            _, values = window.read(timeout=1)
+            saved = dialog._parameters_for_save(values, 'dp2epf')
+            assert saved['V8_DP_CLEAN_DST'] == stored
+            env.write_text('\n'.join(f'{key}={value}' for key, value in saved.items()) + '\n', encoding='utf-8')
+        finally:
+            window.close()

@@ -18,6 +18,7 @@ from ..core.convert import load_env_file, load_base_env, merge_env_files
 from .constants import COLORS, PROJECTS_DIR
 from .variable_help import format_variable_help
 from .text_shortcuts import handle_control_keypress, install_text_shortcuts, prepare_text_widget
+from .project_scanner import ProjectScanner
 
 
 def copy_selected_help_text(widget: object) -> str:
@@ -76,7 +77,7 @@ class ProjectEditorDialog:
                 continue
             value = str(values.get(f'-VAL_{param}-') or '')
             inherited = info.get('required', False) and param not in original and value == self.base_env_params.get(param)
-            if value and not inherited:
+            if (value or param == 'V8_DP_CLEAN_DST') and not inherited:
                 params[param] = value
         return params
 
@@ -307,6 +308,13 @@ class ProjectEditorDialog:
         """
         if not name or not name.strip():
             return False, "Наименование не может быть пустым"
+        name = name.strip()
+        renamed = self.mode != 'edit' or name != self.project_data.get('name', '')
+        if renamed and ProjectScanner.is_service_name(name):
+            return False, (
+                "Имя проекта не может начинаться с '.', '__' или '~': "
+                "такие каталоги сканер считает служебными и не показывает в дереве"
+            )
         
         # Проверка на недопустимые символы
         invalid_chars = r'/\:*?"<>|'
@@ -560,7 +568,10 @@ class ProjectEditorDialog:
                                       disabled=not (is_enabled or is_required),
                                       metadata={'base_value': base_value})
             elif param_type == 'boolean':
-                input_field = sg.Combo(['0', '1'], default_value=display_value or '0', 
+                explicit = param in project_params or param in saved_params
+                preserve_blank = param == 'V8_DP_CLEAN_DST' and explicit and display_value == ''
+                choices = ['', '0', '1'] if preserve_blank else ['0', '1']
+                input_field = sg.Combo(choices, default_value=display_value if preserve_blank else display_value or '0',
                                       key=f'-VAL_{param}-', size=(45, 1), readonly=True,
                                       background_color=enabled_bg if (is_enabled or is_required) else disabled_bg,
                                       text_color=text_color,
@@ -1031,6 +1042,12 @@ class ProjectEditorDialog:
                 # Собираем параметры
                 save_script_name: str = str(values['-SCRIPT-'])  # type: ignore[index]
                 params = self._parameters_for_save(values, save_script_name)
+                if save_script_name in ('dp2epf', 'dp2erf', 'dp2xml', 'dp2edt'):
+                    flag = params.get('V8_DP_CLEAN_DST', self.base_env_params.get('V8_DP_CLEAN_DST', '0')).strip()
+                    if flag not in ('0', '1'):
+                        sg.popup_error('V8_DP_CLEAN_DST должен быть равен 0 или 1',
+                                       background_color=COLORS['bg'], text_color=COLORS['error'])
+                        continue
                 if save_script_name:
                     script_params = self._get_script_params(save_script_name)
                     # Проверяем обязательные поля

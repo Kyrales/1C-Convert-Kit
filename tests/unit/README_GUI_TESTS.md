@@ -149,7 +149,7 @@ python tests/unit/test_editor_improvements.py
 ## Общие требования
 
 ### Зависимости
-- Python 3.8+
+- Python 3.10+
 - FreeSimpleGUI или PySimpleGUI
 - src.gui модули
 

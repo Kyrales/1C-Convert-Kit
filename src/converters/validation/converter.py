@@ -14,6 +14,7 @@ import os
 import subprocess
 from tempfile import mkdtemp
 import shutil
+import xml.etree.ElementTree as ET
 from core.conversion_lock import run_tool
 from pathlib import Path
 from typing import Dict, Optional, Callable, Tuple
@@ -110,8 +111,7 @@ class ValidationConverter(BaseConverter):
                 f"Обнаружен тип источника: {source_type.value}\n" +
                 f"Для конвертации других форматов в EDT используйте:\n" +
                 f"  - conf2edt - для конфигураций (CF, XML, IB)\n" +
-                f"  - ext2edt - для расширений (CFE)\n" +
-                f"  - dp2edt - для обработок и отчетов (EPF, ERF, XML)"
+                f"  - ext2edt - для расширений (CFE)"
             )
         
         # Проверяем что EDT проект существует и имеет правильную структуру
@@ -123,6 +123,7 @@ class ValidationConverter(BaseConverter):
                 f"EDT проект не содержит директорию DT-INF: {self.src_path}"
             )
         
+        self._validate_edt_structure(src_path_obj)
         self.log_info(f"EDT проект найден: {self.src_path}")
     
     def _get_report_path(self) -> Path:
@@ -254,6 +255,8 @@ class ValidationConverter(BaseConverter):
         report_workspace = None
         current_report = None
         try:
+            edt_project = Path(self.src_path)
+            self._validate_edt_structure(edt_project)
             # 1. Определяем путь к отчету
             report_path = self._get_report_path()
             report_workspace = Path(mkdtemp(prefix='.edt-report-', dir=report_path.parent))
@@ -270,8 +273,6 @@ class ValidationConverter(BaseConverter):
             self.log_info(f"Workspace: {workspace_path}")
             
             # 3. Проверяем структуру EDT проекта
-            edt_project = Path(self.src_path)
-            self._validate_edt_structure(edt_project)
             self.report_progress("Структура проверена", 20)
             
             # 4. Находим EDT инструмент
@@ -372,7 +373,7 @@ class ValidationConverter(BaseConverter):
         
         # Проверяем наличие DT-INF
         dt_inf = edt_project / 'DT-INF'
-        if not dt_inf.exists():
+        if not dt_inf.is_dir():
             raise ValidationError(
                 f"Отсутствует директория DT-INF в проекте: {edt_project}"
             )
@@ -381,7 +382,7 @@ class ValidationConverter(BaseConverter):
         
         # Проверяем наличие .project файла
         project_file = edt_project / '.project'
-        if not project_file.exists():
+        if not project_file.is_file():
             raise ValidationError(
                 f"Отсутствует файл .project в проекте: {edt_project}"
             )
@@ -390,7 +391,7 @@ class ValidationConverter(BaseConverter):
         
         # Проверяем наличие директории src
         src_dir = edt_project / 'src'
-        if not src_dir.exists():
+        if not src_dir.is_dir():
             raise ValidationError(
                 f"Отсутствует директория src в проекте: {edt_project}"
             )
@@ -405,6 +406,37 @@ class ValidationConverter(BaseConverter):
         # Вариант 2: Новая структура - Configuration.mdo в src/Configuration
         config_mdo_new = src_dir / 'Configuration' / 'Configuration.mdo'
         extension_mdo_new = src_dir / 'Extension' / 'Extension.mdo'
+
+        for marker in (config_xml_old, extension_xml_old, config_mdo_new, extension_mdo_new):
+            if marker.exists() and not marker.is_file():
+                raise ValidationError(f"Некорректная структура метаданных: ожидается файл {marker}")
+
+        try:
+            description = ET.parse(project_file).getroot()
+        except ET.ParseError as error:
+            raise ValidationError(f"Некорректный XML .project: {project_file}; ошибка структуры метаданных") from error
+        if description.tag != 'projectDescription':
+            raise ValidationError(f"Некорректная структура .project: {project_file}")
+        prefix = 'com._1c.g5.v8.dt.core.'
+        natures = {node.text.strip()[len(prefix):] for node in description.findall('./natures/nature')
+                   if node.text and node.text.strip().startswith(prefix)}
+        known = {'V8ConfigurationNature', 'V8ExtensionNature', 'V8ExternalObjectsNature'}
+        if natures - known or len(natures) > 1:
+            raise ValidationError(f"Противоречивая или неизвестная структура метаданных .project: {project_file}")
+        configuration = config_xml_old.is_file() or config_mdo_new.is_file()
+        extension = extension_xml_old.is_file() or extension_mdo_new.is_file()
+        external = any(path.is_file() for group in ('ExternalDataProcessors', 'ExternalReports')
+                       for path in (src_dir / group).rglob('*.mdo'))
+        if ('V8ExternalObjectsNature' in natures and (configuration or extension or not external)
+                or 'V8ConfigurationNature' in natures and (not configuration or extension)
+                or 'V8ExtensionNature' in natures and (config_xml_old.is_file() or not (config_mdo_new.is_file() or extension))
+                or not natures and configuration and extension):
+            raise ValidationError(f"Противоречивая или неполная структура метаданных EDT: {edt_project}")
+        if 'V8ExternalObjectsNature' in natures:
+            raise ValidationError(
+                "edt-validate поддерживает только конфигурации и расширения. "
+                "Проекты внешних обработок и отчётов не поддерживаются"
+            )
         
         project_type_found = False
         

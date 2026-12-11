@@ -255,7 +255,6 @@ EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 3. Для конвертации других форматов используйте:
    - `conf2edt` - для конфигураций (CF, XML, IB)
    - `ext2edt` - для расширений (CFE, XML, IB)
-   - `dp2edt` - для обработок и отчетов (EPF, ERF, XML)
 
 ### Проблема: Отсутствует директория DT-INF
 
@@ -285,6 +284,8 @@ EDTCLI_TOOL=C:\Program Files\1C\1CE\components\1c-edt-2026.2.2\1cedtcli.exe
 
 ### GitHub Actions
 
+Тесты приложения выполняются на Windows и Ubuntu с Python 3.10 и 3.14: [workflow Tests](../.github/workflows/tests.yml). На Ubuntu GUI проверяется через Xvfb. Ниже — отдельный пример валидации с установленным EDT на Windows; он требует доступной установки EDT.
+
 ```yaml
 name: Validate EDT Project
 
@@ -293,13 +294,17 @@ on: [push, pull_request]
 jobs:
   validate:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14']
     steps:
       - uses: actions/checkout@v2
       
       - name: Setup Python
         uses: actions/setup-python@v2
         with:
-          python-version: '3.7'
+          python-version: ${{ matrix.python }}
       
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -354,3 +359,7 @@ pipeline {
 1. Проверьте логи в директории `logs/`
 2. Проверьте временные файлы в `temp/` (если сохранены)
 3. Создайте issue в репозитории проекта
+
+## Поддерживаемые типы проектов
+
+`edt-validate` поддерживает только конфигурации и расширения. EDT-проекты внешних обработок и отчётов не поддерживаются и отклоняются до создания каталога отчёта и запуска EDT. Преобразование через `dp2edt` это ограничение не снимает. Тип проверяется по `.project` и метаданным, включая расширения с `src/Configuration/Configuration.mdo`.

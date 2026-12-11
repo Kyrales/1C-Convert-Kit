@@ -6,7 +6,7 @@
 
 > Универсальный инструмент для конвертации файлов 1С:Предприятие между различными форматами
 
-[![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)]()
+[![Python Version](https://img.shields.io/badge/python-3.10+-blue.svg)]()
 [![Tests](https://img.shields.io/badge/unit%20tests-180%20passed-success)]()
 [![OpenYellow](https://openyellow.openintegrations.dev/data/badges/1170805024.svg)](https://openyellow.org/grid?filter=top&repo=1170805024)
 
@@ -312,3 +312,11 @@ graph TB
 ## 🙏 Благодарности
 
 Проект основан на [1CFilesConverter](https://github.com/arkuznetsov/1CFilesConverter)
+
+### Обновление очистки обработок и отчётов
+
+`V8_DP_CLEAN_DST` применяется в `dp2epf`, `dp2erf`, `dp2xml` и `dp2edt` после успешной подготовки всего пакета: `1` заменяет содержимое `V8_DST_PATH`, `0` сохраняет посторонние файлы. В новом шаблоне стоит `0`.
+
+При обновлении проверьте базовые `.env`: ранее заданный, но не работавший флаг `1` теперь действительно включает очистку. Для сохранения посторонних файлов задайте `V8_DP_CLEAN_DST=0` в базовом или проектном `.env`. Пользовательские файлы автоматически не меняются.
+
+Минимум — Python 3.10. Матрица CI: Windows/Ubuntu × Python 3.10/3.14.

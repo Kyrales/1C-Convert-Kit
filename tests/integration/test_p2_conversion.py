@@ -171,24 +171,38 @@ def test_edt_validation_report_real(tmp_path, small_base_formats):
     assert report.read_text(encoding='utf-8') != 'old sentinel'
 
 
-@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt'])
-def test_mixed_external_objects_real(tmp_path, script):
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt', 'dp2xml'])
+@pytest.mark.parametrize('clean', ['0', '1'])
+def test_mixed_external_objects_real(tmp_path, script, clean):
     import shutil
     settings = ROOT / 'tests/fixtures/base_test.env'
     values = load_env_file(str(settings), silent=True) or {}
     if not Path(values.get('V8_TOOL', '')).is_file() or not Path(values.get('EDTCLI_TOOL', '')).is_file():
         pytest.skip('Designer/EDT CLI не настроены')
     source = tmp_path / 'mixed'
-    shutil.copytree(ROOT / 'tests/fixtures/epf/ТестоваяОбработка_xml', source)
-    shutil.copy2(ROOT / 'tests/fixtures/erf/TestReport_xml/TestReport.xml', source / 'TestReport.xml')
+    if script == 'dp2xml':
+        source.mkdir()
+        shutil.copy2(ROOT / 'tests/fixtures/edt_xml/ТестоваяОбработка.epf', source / 'ТестоваяОбработка.epf')
+        shutil.copy2(ROOT / 'tests/fixtures/erf/TestReport.erf', source / 'TestReport.erf')
+    else:
+        shutil.copytree(ROOT / 'tests/fixtures/epf/ТестоваяОбработка_xml', source)
+        shutil.copy2(ROOT / 'tests/fixtures/erf/TestReport_xml/TestReport.xml', source / 'TestReport.xml')
     output = tmp_path / 'output'
+    output.mkdir()
+    (output / 'previous.txt').write_bytes(b'previous')
     env = tmp_path / 'conversion.env'
     env.write_text(f'ScriptName={script}\nV8_SRC_PATH={source}\nV8_DST_PATH={output}\n'
-                   f'V8_TEMP={tmp_path / "work"}\nV8_BASE_IB=\nV8_BASE_CONFIG=\n', encoding='utf-8')
+                   f'V8_TEMP={tmp_path / "work"}\nV8_BASE_IB=\nV8_BASE_CONFIG=\nV8_DP_CLEAN_DST={clean}\n', encoding='utf-8')
     assert run_conversion([str(settings), str(env)]) == 0
+    assert (output / 'previous.txt').exists() == (clean == '0')
     if script == 'dp2edt':
         assert list((output / 'src/ExternalReports').rglob('TestReport.mdo'))
         assert list((output / 'src/ExternalDataProcessors').rglob('ТестоваяОбработка.mdo'))
+        assert list((output / 'src/ExternalDataProcessors').rglob('ObjectModule.bsl'))
+        assert list((output / 'src/ExternalDataProcessors').rglob('*.form'))
+    elif script == 'dp2xml':
+        assert (output / 'TestReport.xml').is_file()
+        assert (output / 'ТестоваяОбработка.xml').is_file()
     else:
         assert (output / 'TestReport.erf').is_file()
         assert (output / 'ТестоваяОбработка.epf').is_file() == (script == 'dp2epf')

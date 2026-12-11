@@ -20,6 +20,7 @@ from ..base.converter import (
     ToolExecutionError
 )
 from ..base.tools import V8ToolWrapper, EdtToolWrapper
+from ..base.ib_utils import parse_ib_reference
 
 
 class DataProcessorConverter(BaseConverter):
@@ -76,6 +77,7 @@ class DataProcessorConverter(BaseConverter):
         Raises:
             ValidationError: Если параметры некорректны
         """
+        self._normalize_cleanup_flag()
         # Проверка что dst_path - это директория, а не файл
         dst_path_obj = Path(self.dst_path)
         if dst_path_obj.suffix in ['.epf', '.erf']:
@@ -84,6 +86,24 @@ class DataProcessorConverter(BaseConverter):
                 f"а не на конкретный файл. Получено: {self.dst_path}"
             )
     
+    def _normalize_cleanup_flag(self) -> None:
+        self._validate_binary_env_flag('V8_DP_CLEAN_DST')
+        self.env_vars['V8_DP_CLEAN_DST'] = self.env_vars.get('V8_DP_CLEAN_DST', '0').strip()
+
+    def cleanup_flag(self, source_type: SourceType) -> str:
+        self._normalize_cleanup_flag()
+        return 'V8_DP_CLEAN_DST'
+
+    def cleanup_paths(self) -> Tuple[Path, ...]:
+        paths = super().cleanup_paths()
+        if self.base_ib:
+            server, _, source = parse_ib_reference(self.base_ib)
+            if not server:
+                paths += (Path(source or self.base_ib),)
+        elif self.base_config:
+            paths += (Path(self.base_config),)
+        return paths
+
     def detect_source_type(self) -> SourceType:
         source = Path(self.src_path)
         if source.is_file() and source.suffix.lower() == '.xml':
@@ -104,6 +124,8 @@ class DataProcessorConverter(BaseConverter):
         Returns:
             int: Код возврата (0 - успех, 1 - ошибка)
         """
+        self._normalize_cleanup_flag()
+        self.validate_cleanup()
         script = self.env_vars.get('ScriptName', '').lower()
         if script in ('dp2xml', 'dp2edt'):
             return self._export_external_objects(script)
@@ -135,9 +157,15 @@ class DataProcessorConverter(BaseConverter):
         xml = staging / 'xml'
         xml.mkdir()
         if binaries:
+            names = [binary.stem.casefold() for binary in binaries]
+            if script == 'dp2xml' and len(names) != len(set(names)):
+                raise ValidationError("Повтор имён XML внешних объектов")
             connection = self._prepare_base_ib()
             for index, binary in enumerate(binaries):
-                target = xml / f'{binary.stem}.xml'
+                # EDT imports platform descriptors from the root directory.
+                # Transport names must not collide across object categories.
+                filename = f'object_{index}.xml' if script == 'dp2edt' else f'{binary.stem}.xml'
+                target = xml / filename
                 if target.exists():
                     raise ValidationError(f"Повтор имени внешнего объекта: {binary.stem}")
                 result = self.v8_tool.dump_external_processor(
@@ -153,10 +181,8 @@ class DataProcessorConverter(BaseConverter):
             selected = self._find_processor_files(source)
             if not selected:
                 raise ValidationError(f"Не найдены внешние объекты: {source}")
-            for descriptor, _, name in selected:
-                relative = Path(descriptor.name) if source.is_file() else descriptor.relative_to(source)
-                target = xml / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
+            for index, (descriptor, _, name) in enumerate(selected):
+                target = xml / f'object_{index}.xml'
                 shutil.copy2(descriptor, target)
                 sidecar = descriptor.with_suffix('')
                 if sidecar.is_dir():
@@ -166,6 +192,9 @@ class DataProcessorConverter(BaseConverter):
             raise ToolExecutionError("Выгрузка не содержит внешних объектов", temp_dir=self.temp_dir)
         generated = xml
         if script == 'dp2edt':
+            names = [(extension, name.casefold()) for _, extension, name in selected]
+            if len(names) != len(set(names)):
+                raise ValidationError("Повтор имён EDT внешних объектов")
             generated = staging / 'project'
             result = self.edt_tool.import_configuration_files_to_edt_project(
                 xml_source_path=xml, edt_project_path=generated, workspace_path=staging / 'workspace',
@@ -177,7 +206,7 @@ class DataProcessorConverter(BaseConverter):
                 group = 'ExternalReports' if extension == '.erf' else 'ExternalDataProcessors'
                 if not list((generated / 'src' / group).rglob(f'{name}.mdo')):
                     raise ToolExecutionError(f"Исходники EDT не созданы для {name}", temp_dir=self.temp_dir)
-        self._publish_directory(generated, Path(self.dst_path))
+        self._publish_directory(generated, Path(self.dst_path), 'V8_DP_CLEAN_DST')
         return 0
 
     def _prepare_base_ib(self) -> str:
@@ -278,8 +307,10 @@ class DataProcessorConverter(BaseConverter):
         if len(output_names) != len(set(output_names)):
             raise ValidationError("Повтор имён выходных файлов внешних объектов")
 
-        # Создаем выходную директорию
-        output_dir.mkdir(parents=True, exist_ok=True)
+        self._normalize_cleanup_flag()
+        assert self.temp_dir is not None, "temp_dir должен быть инициализирован"
+        generated = self.temp_dir / f'batch_{uuid4().hex}'
+        generated.mkdir()
         
         # Конвертируем каждый файл
         total_files = len(processor_files)
@@ -298,7 +329,7 @@ class DataProcessorConverter(BaseConverter):
             created = staging / f'{name}{extension}'
             if result != 0 or not created.is_file():
                 raise ToolExecutionError(f"Выходной файл не создан: {name}{extension}", temp_dir=self.temp_dir)
-            destination = output_dir / created.name
+            destination = generated / created.name
             self._validate_export_path(destination)
             shutil.copy2(created, destination)
             self.log_success(f"Создан файл: {destination}")
@@ -306,6 +337,7 @@ class DataProcessorConverter(BaseConverter):
             # Обновляем прогресс
             progress = progress_base + int((idx / total_files) * progress_span)
             self.report_progress(f"Обработано {idx}/{total_files}", progress)
+        self._publish_directory(generated, output_dir, 'V8_DP_CLEAN_DST')
     
     def _convert_from_edt(self) -> int:
         """

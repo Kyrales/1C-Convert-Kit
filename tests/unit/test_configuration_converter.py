@@ -3,6 +3,7 @@ Unit-тесты для ConfigurationConverter.
 """
 
 from pathlib import Path
+import pytest
 
 from src.converters.configuration.converter import ConfigurationConverter
 
@@ -423,3 +424,86 @@ def test_failed_publish_and_restore_retains_backup(tmp_path, monkeypatch):
         converter._publish_directory(generated, output, 'V8_CONF_CLEAN_DST')
     backups = list(tmp_path.glob('.convert-publish-*/previous/old.txt'))
     assert len(backups) == 1 and backups[0].read_text() == 'old'
+
+
+@pytest.mark.parametrize('before_creation', [True, False])
+def test_failed_merge_removes_previously_absent_output(tmp_path, monkeypatch, before_creation):
+    import sys
+    from src.converters.base.converter import BaseConverter
+    converter = ConfigurationConverter({}, silent=True)
+    generated = tmp_path / 'generated'
+    generated.mkdir()
+    (generated / 'object').write_bytes(b'new')
+    output = tmp_path / 'output'
+    if before_creation:
+        def cancel():
+            raise RuntimeError('cancelled')
+        monkeypatch.setattr(sys.modules[BaseConverter.__module__], 'check_conversion_cancelled', cancel)
+    else:
+        def fail(*args):
+            raise OSError('merge failure')
+        monkeypatch.setattr(converter, '_merge_directory_in_place', fail)
+    with pytest.raises((RuntimeError, OSError)):
+        converter._publish_directory(generated, output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('clean', ['0', '1'])
+@pytest.mark.parametrize('existed', [True, False])
+def test_cancel_after_final_move_restores_destination(tmp_path, monkeypatch, clean, existed):
+    import sys
+    from src.converters.base.converter import BaseConverter
+    converter = ConfigurationConverter({'V8_CONF_CLEAN_DST': clean}, silent=True)
+    monkeypatch.setattr(converter, '_check_cleanup', lambda *args: None)
+    generated = tmp_path / 'generated'
+    generated.mkdir()
+    (generated / 'new.txt').write_bytes(b'new')
+    output = tmp_path / 'output'
+    if existed:
+        output.mkdir()
+        (output / 'old.txt').write_bytes(b'old')
+    cancelled = False
+    rename, replace = Path.rename, Path.replace
+    def moved(source, target):
+        nonlocal cancelled
+        result = rename(source, target)
+        if source.name == 'candidate':
+            cancelled = True
+        return result
+    def replaced(source, target):
+        nonlocal cancelled
+        result = replace(source, target)
+        if source.name.startswith('.convert-file-'):
+            cancelled = True
+        return result
+    def check():
+        if cancelled:
+            raise RuntimeError('cancelled')
+    monkeypatch.setattr(Path, 'rename', moved)
+    monkeypatch.setattr(Path, 'replace', replaced)
+    monkeypatch.setattr(sys.modules[BaseConverter.__module__], 'check_conversion_cancelled', check)
+    with pytest.raises(RuntimeError, match='cancelled'):
+        converter._publish_directory(generated, output, 'V8_CONF_CLEAN_DST')
+    if existed:
+        assert {p.name: p.read_bytes() for p in output.iterdir()} == {'old.txt': b'old'}
+    else:
+        assert not output.exists()
+
+
+def test_backup_creation_failure_does_not_leave_empty_file(tmp_path, monkeypatch):
+    output, generated = tmp_path / 'output', tmp_path / 'generated'
+    output.mkdir()
+    generated.mkdir()
+    for folder, content in ((output, b'old'), (generated, b'new')):
+        for name in ('one.txt', 'two.txt'):
+            (folder / name).write_bytes(content)
+    converter = ConfigurationConverter({}, silent=True)
+    replace = Path.replace
+    def blocked(source, target):
+        if source == output / 'two.txt':
+            raise PermissionError('file locked')
+        return replace(source, target)
+    monkeypatch.setattr(Path, 'replace', blocked)
+    with pytest.raises(PermissionError):
+        converter._publish_directory(generated, output)
+    assert {p.name: p.read_bytes() for p in output.iterdir()} == {'one.txt': b'old', 'two.txt': b'old'}

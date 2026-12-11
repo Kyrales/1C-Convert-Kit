@@ -788,9 +788,14 @@ class BaseConverter(ABC):
                         fd, name = tempfile.mkstemp(prefix='.convert-backup-', dir=target.parent)
                         os.close(fd)
                         backup = Path(name)
-                        target.replace(backup)
+                        try:
+                            target.replace(backup)
+                        except BaseException:
+                            backup.unlink()
+                            raise
                     journal.append((target, backup))
                     staged.replace(target)
+                    check_conversion_cancelled()
                 finally:
                     staged.unlink(missing_ok=True)
         except BaseException:
@@ -831,8 +836,18 @@ class BaseConverter(ABC):
         self._validate_export_tree(generated)
         cwd = Path.cwd().resolve()
         if not clean or output.resolve() == cwd or output.resolve() in cwd.parents:
-            output.mkdir(parents=True, exist_ok=True)
-            self._merge_directory_in_place(generated, output)
+            check_conversion_cancelled()
+            existed = output.exists()
+            try:
+                output.mkdir(parents=True, exist_ok=True)
+                self._merge_directory_in_place(generated, output)
+            except BaseException:
+                if not existed and output.exists():
+                    try:
+                        output.rmdir()
+                    except OSError as error:
+                        self.log_warning(f"Каталог после отказа публикации сохранён: {output}. {error}")
+                raise
             return
         output.parent.mkdir(parents=True, exist_ok=True)
         workspace = Path(tempfile.mkdtemp(prefix='.convert-publish-', dir=output.parent))
@@ -850,9 +865,17 @@ class BaseConverter(ABC):
             if cleanup_flag:
                 self._check_cleanup(output, cleanup_flag, Path.cwd())
             if output.exists():
+                self._validate_export_tree(output)
+                check_conversion_cancelled()
                 output.rename(backup)
             try:
+                check_conversion_cancelled()
                 candidate.rename(output)
+                try:
+                    check_conversion_cancelled()
+                except BaseException:
+                    output.rename(candidate)
+                    raise
                 published = True
             except BaseException:
                 if backup.exists():
