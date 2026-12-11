@@ -10,6 +10,54 @@ sys.path.insert(0, str(ROOT / 'src'))
 from core.convert import load_env_file, run_conversion
 
 
+@pytest.fixture(scope='module')
+def small_base_formats(tmp_path_factory):
+    work = tmp_path_factory.mktemp('p2-base-formats')
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    values = load_env_file(str(settings), silent=True) or {}
+    for key in ('V8_TOOL', 'EDTCLI_TOOL'):
+        if not Path(values.get(key, '')).is_file():
+            pytest.skip(f'{key} не настроен')
+    xml = ROOT / 'tests/fixtures/cf/ConfXML'
+    artifacts = {'xml': xml, 'cf': work / 'base.cf', 'edt': work / 'edt'}
+    for kind in ('cf', 'edt'):
+        env = work / f'{kind}.env'
+        env.write_text(f'ScriptName=conf2{kind}\nV8_SRC_PATH={xml}\n'
+                       f'V8_DST_PATH={artifacts[kind]}\nV8_TEMP={work / "temp"}\n', encoding='utf-8')
+        assert run_conversion([str(settings), str(env)]) == 0
+    return values, artifacts
+
+
+@pytest.mark.parametrize('kind', ['cf', 'xml', 'edt'])
+@pytest.mark.parametrize('consumer', ['processor', 'extension'])
+def test_base_config_real(tmp_path, small_base_formats, kind, consumer):
+    from core.conversion_lock import conversion_lock, run_tool
+    from converters.dataprocessor.converter import DataProcessorConverter
+    from converters.extension.converter import ExtensionConverter
+    values, formats = small_base_formats
+    cls = DataProcessorConverter if consumer == 'processor' else ExtensionConverter
+    converter = cls({**values, 'V8_BASE_IB': '', 'V8_BASE_CONFIG': str(formats[kind])}, silent=True)
+    converter.temp_dir = tmp_path
+    with conversion_lock():
+        connection = converter._prepare_base_ib()
+        # DumpDBCfg выгружает применённую конфигурацию базы данных.
+        applied = tmp_path / 'applied.cf'
+        command = [str(converter.v8_tool.tool_path), 'DESIGNER', '/IBConnectionString',
+                   converter.v8_tool._build_ib_connection_string(connection),
+                   '/DisableStartupDialogs', '/Out', str(tmp_path / 'dump.log'), '/DumpDBCfg', str(applied)]
+        converter.v8_tool._append_ib_credentials(command)
+        assert run_tool(command, capture_output=True).returncode == 0
+        assert applied.is_file()
+        inspection = tmp_path / 'inspection'
+        inspection.mkdir()
+        assert converter.v8_tool.create_infobase(f'File={inspection};', tmp_path / 'create.log') == 0
+        assert converter.v8_tool.load_config_from_cf(str(inspection), applied, tmp_path / 'load.log') == 0
+        exported = tmp_path / 'verified'
+        exported.mkdir()
+        assert converter.v8_tool.dump_config_to_files(str(inspection), exported, tmp_path / 'export.log') == 0
+        assert (exported / 'Catalogs/Справочник1.xml').is_file()
+
+
 def test_conf2edt_real(tmp_path):
     settings = ROOT / 'tests/fixtures/base_test.env'
     values = load_env_file(str(settings), silent=True) or {}
@@ -94,3 +142,58 @@ def test_cfe_export_real(tmp_path, tool, script):
     assert (output / ('Configuration.xml' if script == 'ext2xml' else '.project')).is_file()
     if script == 'ext2edt':
         assert (output / 'src').is_dir()
+
+
+def test_edt_validation_report_real(tmp_path, small_base_formats):
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    _, formats = small_base_formats
+    report = tmp_path / 'validation.tsv'
+    report.write_text('old sentinel', encoding='utf-8')
+    env = tmp_path / 'validation.env'
+    env.write_text(f'ScriptName=edt-validate\nV8_SRC_PATH={formats["edt"]}\n'
+                   f'V8_DST_PATH={report}\nV8_TEMP={tmp_path / "work"}\n', encoding='utf-8')
+    assert run_conversion([str(settings), str(env)]) == 0
+    assert report.is_file()
+    assert report.read_text(encoding='utf-8') != 'old sentinel'
+
+
+@pytest.mark.parametrize('script', ['dp2epf', 'dp2erf', 'dp2edt'])
+def test_mixed_external_objects_real(tmp_path, script):
+    import shutil
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    values = load_env_file(str(settings), silent=True) or {}
+    if not Path(values.get('V8_TOOL', '')).is_file() or not Path(values.get('EDTCLI_TOOL', '')).is_file():
+        pytest.skip('Designer/EDT CLI не настроены')
+    source = tmp_path / 'mixed'
+    shutil.copytree(ROOT / 'tests/fixtures/epf/ТестоваяОбработка_xml', source)
+    shutil.copy2(ROOT / 'tests/fixtures/erf/TestReport_xml/TestReport.xml', source / 'TestReport.xml')
+    output = tmp_path / 'output'
+    env = tmp_path / 'conversion.env'
+    env.write_text(f'ScriptName={script}\nV8_SRC_PATH={source}\nV8_DST_PATH={output}\n'
+                   f'V8_TEMP={tmp_path / "work"}\nV8_BASE_IB=\nV8_BASE_CONFIG=\n', encoding='utf-8')
+    assert run_conversion([str(settings), str(env)]) == 0
+    if script == 'dp2edt':
+        assert list((output / 'src/ExternalReports').rglob('TestReport.mdo'))
+        assert list((output / 'src/ExternalDataProcessors').rglob('ТестоваяОбработка.mdo'))
+    else:
+        assert (output / 'TestReport.erf').is_file()
+        assert (output / 'ТестоваяОбработка.epf').is_file() == (script == 'dp2epf')
+
+
+@pytest.mark.parametrize('clean', ['0', '1'])
+def test_conf2edt_repeated_real(tmp_path, small_base_formats, clean):
+    settings = ROOT / 'tests/fixtures/base_test.env'
+    _, formats = small_base_formats
+    output = tmp_path / 'project'
+    for kind in ('cf', 'xml'):
+        env = tmp_path / 'conversion.env'
+        env.write_text(f'ScriptName=conf2edt\nV8_SRC_PATH={formats[kind]}\nV8_DST_PATH={output}\n'
+                       f'V8_TEMP={tmp_path / "work"}\nV8_CONF_CLEAN_DST={clean}\n', encoding='utf-8')
+        assert run_conversion([str(settings), str(env)]) == 0
+        assert (output / '.project').is_file()
+        assert list((output / 'src').rglob('Справочник1.mdo'))
+        sentinel = output / 'sentinel.txt'
+        if kind == 'cf':
+            sentinel.write_text('keep', encoding='utf-8')
+        else:
+            assert sentinel.exists() == (clean == '0')
