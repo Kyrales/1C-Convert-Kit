@@ -1147,7 +1147,7 @@ class ConfigurationConverter(BaseConverter):
                 self.report_progress("Выгрузка в XML", 70)
                 
                 output_dir = Path(self.dst_path)
-                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST')
+                self._maybe_clean_dir(output_dir, 'V8_CONF_CLEAN_DST', 'V8_CONF_CLEAN_DST', strict=True)
                 output_dir.mkdir(parents=True, exist_ok=True)
                 
                 dump_log_file = self.temp_dir / 'dump_xml.log'
@@ -1161,11 +1161,14 @@ class ConfigurationConverter(BaseConverter):
                     ):
                         export_dir = self.temp_dir / 'tmp_xml'
                         export_dir.mkdir()
+                    else:
+                        self._validate_export_tree(output_dir)
                     result = self.ibcmd_tool.export_config_to_files(
                         db_path=temp_db,
                         output_dir=export_dir
                     )
                 else:
+                    self._validate_export_tree(output_dir)
                     result = self.v8_tool.dump_config_to_files(
                         ib_connection=str(temp_db),
                         output_dir=output_dir,
@@ -1180,20 +1183,22 @@ class ConfigurationConverter(BaseConverter):
                 
                 # Проверяем что XML файлы созданы
                 config_xml = export_dir / 'Configuration.xml'
-                if not config_xml.exists():
+                if not config_xml.is_file():
                     raise ToolExecutionError(
                         f"Файл Configuration.xml не создан: {config_xml}",
                         temp_dir=self.temp_dir
                     )
                 if export_dir != output_dir:
-                    destination = output_dir.resolve()
                     for exported in export_dir.rglob('*'):
-                        target = destination / exported.relative_to(export_dir)
-                        if target.is_symlink() or target.resolve() != target or (
-                            target.is_file() and target.stat().st_nlink > 1
-                        ):
-                            raise ValidationError(f"Нельзя записать XML по ссылке: {target}")
+                        target = output_dir / exported.relative_to(export_dir)
+                        self._validate_export_entry(target)
+                        if target.exists() and target.is_dir() != exported.is_dir():
+                            raise ValidationError(f"Путь назначения занят объектом другого типа: {target}")
                     shutil.copytree(export_dir, output_dir, dirs_exist_ok=True)
+                    if not (output_dir / 'Configuration.xml').is_file():
+                        raise ToolExecutionError(
+                            f"Файл Configuration.xml не создан в {output_dir}", temp_dir=self.temp_dir,
+                        )
                 
                 self.end_stage(f"Конфигурация успешно выгружена в XML: {output_dir}")
                 
